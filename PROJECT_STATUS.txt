@@ -1,4 +1,4 @@
-Pony Chaos 1.0.12 — mini-game update (feature branch)
+Pony Chaos 1.0.13 — bullet hell arcade update (feature branch)
 
 Preserved from 1.0.11:
 - Existing 120+ pony GIF animations with prebuilt PNG sprite strips.
