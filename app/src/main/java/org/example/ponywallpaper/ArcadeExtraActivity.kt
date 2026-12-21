@@ -167,7 +167,7 @@ private class FlappyPegasusView(context: Context) : ArcadeView(context) {
     private fun nextGapCenter(previousCenter: Float): Float {
         val minCenter = safeGapMargin
         val maxCenter = (height - groundHeight - safeGapMargin).coerceAtLeast(minCenter)
-        val maxStep = min(d(108f), max(d(58f), width * 0.24f))
+        val maxStep = min(d(72f), max(d(44f), width * 0.18f))
         val low = max(minCenter, previousCenter - maxStep)
         val high = min(maxCenter, previousCenter + maxStep)
         return if (low <= high) {
