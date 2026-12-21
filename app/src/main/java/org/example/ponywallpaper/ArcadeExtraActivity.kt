@@ -460,6 +460,16 @@ private class PonyJumpView(context: Context) : ArcadeView(context) {
     private var initialized = false
     private var animationStart = SystemClock.uptimeMillis()
     private val playerSize get() = d(58f)
+    // Keep platform-to-platform horizontal travel within a reachable jump,
+    // regardless of the available screen width.
+    private val maxPlatformStepX get() = min(d(112f), width * 0.22f)
+
+    private fun nextPlatformX(previous: Platform, newWidth: Float): Float {
+        val maxX = (width - newWidth).coerceAtLeast(0f)
+        val previousCenter = previous.x + previous.width / 2f
+        val offset = (Random.nextFloat() * 2f - 1f) * maxPlatformStepX
+        return (previousCenter + offset - newWidth / 2f).coerceIn(0f, maxX)
+    }
 
     private fun resetGame() {
         platforms.clear()
@@ -473,10 +483,14 @@ private class PonyJumpView(context: Context) : ArcadeView(context) {
         initialized = width > 0 && height > 0
         val gap = d(108f)
         var y = height - d(55f)
+        var previous: Platform? = null
         repeat(7) { index ->
             val platformWidth = d(if (index < 3) 84f else 70f)
-            val x = Random.nextFloat() * max(1f, width - platformWidth)
-            platforms.add(Platform(x, y, platformWidth))
+            val x = previous?.let { nextPlatformX(it, platformWidth) }
+                ?: (playerX - platformWidth / 2f).coerceIn(0f, (width - platformWidth).coerceAtLeast(0f))
+            val current = Platform(x, y, platformWidth)
+            platforms.add(current)
+            previous = current
             y -= gap + Random.nextFloat() * d(28f)
         }
         lastFrame = SystemClock.uptimeMillis()
@@ -562,15 +576,18 @@ private class PonyJumpView(context: Context) : ArcadeView(context) {
             playerY = cameraLine
             platforms.forEach { it.y += shift }
             bestHeight += shift
-            var currentTop = platforms.minOfOrNull { it.y } ?: 0f
+            var topPlatform = platforms.minByOrNull { it.y }
+            var currentTop = topPlatform?.y ?: 0f
             while (currentTop > -d(120f) && platforms.size < 12) {
                 val platformWidth = d(Random.nextInt(58, 88).toFloat())
-                val x = Random.nextFloat() * max(1f, width - platformWidth)
                 val gap = d(Random.nextInt(94, 132).toFloat())
                 currentTop -= gap
-                platforms.add(Platform(x, currentTop, platformWidth))
-            }
-        }
+                val x = topPlatform?.let { nextPlatformX(it, platformWidth) }
+                    ?: (width - platformWidth).coerceAtLeast(0f) / 2f
+                val next = Platform(x, currentTop, platformWidth)
+                platforms.add(next)
+                topPlatform = next
+            }        }
         platforms.removeAll { it.y > height + d(40f) }
         if (playerY - playerSize / 2f > height + d(30f)) gameOver = true
     }
