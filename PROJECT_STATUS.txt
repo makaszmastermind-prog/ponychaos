@@ -1,0 +1,41 @@
+Pony Chaos 1.0.11 — Xiaomi/HyperOS live-wallpaper preview fallback.
+
+Included:
+- Existing 120+ pony GIF animations with prebuilt PNG sprite strips.
+- Stable Handler-based wallpaper frame scheduling retained from version 0.3.2.1.
+- Launcher icon based on the user-supplied Chrysalis image.
+- Main page with "Установить обои", settings, and offline games.
+- Main install button opens the system live-wallpaper chooser; preview is inside Settings
+  and saves valid settings before opening the system preview screen.
+- Existing 2048 and Minesweeper games retained.
+- Checkers now defaults to an AI opponent using alpha-beta search and supports a two-player toggle.
+- Tic-tac-toe now defaults to an optimal minimax opponent and supports a two-player toggle.
+- Portau opponent hand is shown face-down; played bot cards remain visible on the shared board,
+  but their suit is concealed.
+- UNO and Portau activities request landscape orientation.
+- Flappy Pegasus uses the existing 111.gif with a horizontal flip at draw time.
+- Crane Tower stacking arcade: drop swinging blocks and maintain overlap.
+- Pony Jump vertical platform arcade uses existing pony31.gif.
+- New arcade screens use Android Canvas and local assets only; no internet or ads.
+- Existing background photo picker, background options, firework settings, and diagnostics retained.
+- PonyWallpaperService and its stable Handler.postAtTime renderer were not modified.
+
+Version:
+- versionCode 27
+- versionName 1.0.11
+
+Validation:
+- GamesActivity.kt, CardGamesActivity.kt and ArcadeExtraActivity.kt compiled with Kotlin
+  against lightweight Android API stubs; no Kotlin compilation errors.
+- AndroidManifest.xml parsed successfully and declarations were checked.
+- Full Android Gradle build not run in this environment because the Android SDK and a
+  complete Gradle distribution are unavailable. Run `./gradlew.bat clean assembleDebug`
+  in Android Studio/Windows before installing or releasing.
+
+
+1.0.11 preview compatibility update:
+- Keeps ACTION_CHANGE_LIVE_WALLPAPER as the primary direct preview path.
+- Adds a Xiaomi/Redmi/POCO/HyperOS help hint and a visible manual system-chooser fallback.
+- Adds the same fallback and explanation in Settings for all devices.
+- Does not claim that a user-accessible permission toggle exists; Xiaomi documents this as a vendor-controlled Dynamic Wallpaper Service permission.
+- Wallpaper rendering service was not modified.

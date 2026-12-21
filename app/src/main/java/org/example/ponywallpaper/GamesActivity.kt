@@ -1,0 +1,1116 @@
+package org.example.ponywallpaper
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.random.Random
+
+/** Small offline arcade included in Pony Chaos. It does not interact with the wallpaper renderer. */
+class GamesActivity : Activity() {
+
+    private val pageBackground = Color.rgb(242, 247, 250)
+    private val ink = Color.rgb(35, 54, 68)
+    private val accent = Color.rgb(24, 132, 145)
+    private val muted = Color.rgb(83, 101, 113)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        showGameHub()
+    }
+
+    override fun onBackPressed() {
+        if (currentPageIsGame) {
+            showGameHub()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    private var currentPageIsGame = false
+
+    private fun showGameHub() {
+        currentPageIsGame = false
+        val page = createPage()
+        page.addView(makeTitle("Убить время", 29f, true), matchWrap().apply {
+            topMargin = dp(18)
+            bottomMargin = dp(6)
+        })
+        page.addView(makeText("Небольшая офлайн-аркада. Никакой рекламы и интернета.", 14f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(6), 0, dp(6), dp(18))
+        }, matchWrap())
+
+        page.addView(gameCard("2048", "Соединяй одинаковые числа и доберись до 2048.") {
+            show2048()
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("Шашки", "Классическая игра для двух игроков на одном устройстве.") {
+            showCheckers()
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("Сапёр", "Ищи безопасные клетки. Долгое нажатие ставит флажок.") {
+            showMinesweeper()
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("Крестики-нолики", "Быстрая партия для двух игроков.") {
+            showTicTacToe()
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("Портау", "Карточная стратегия в духе Warframe: набирай очки, захватывай джокеры и мешай сопернику.") {
+            startActivity(Intent(this, PortauActivity::class.java))
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("UNO", "Классическая карточная игра против компьютера с дополнительными обменами карт за очки.") {
+            startActivity(Intent(this, UnoActivity::class.java))
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("Flappy Pegasus", "Помоги пегасу пролететь между препятствиями. Касание — взмах крыльев.") {
+            openExtraArcade(ArcadeExtraActivity.GAME_FLAPPY)
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("Башня с крана", "Отпускай качающиеся этажи и постарайся построить башню как можно выше.") {
+            openExtraArcade(ArcadeExtraActivity.GAME_TOWER)
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("Pony Jump", "Прыгай по платформам всё выше. Управление — касанием левой или правой стороны.") {
+            openExtraArcade(ArcadeExtraActivity.GAME_JUMP)
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        showPage(page)
+    }
+
+    private fun openExtraArcade(game: String) {
+        startActivity(Intent(this, ArcadeExtraActivity::class.java).putExtra(ArcadeExtraActivity.EXTRA_GAME, game))
+    }
+
+    private fun show2048() {
+        val page = createGamePage("2048", "Свайпай по полю, чтобы сдвигать плитки. Одинаковые числа объединяются.")
+        val scoreText = makeText("Очки: 0", 17f, ink).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(10))
+        }
+        page.addView(scoreText, matchWrap())
+        val board = Game2048View(this) { score, won, finished ->
+            scoreText.text = when {
+                finished -> "Очки: $score · Ходов больше нет"
+                won -> "Очки: $score · 2048! Можно продолжать"
+                else -> "Очки: $score"
+            }
+        }
+        page.addView(board, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(340)
+        ).apply {
+            leftMargin = dp(2)
+            rightMargin = dp(2)
+        })
+        page.addView(actionButton("Новая игра") { board.newGame() }, matchWrap().apply {
+            topMargin = dp(14)
+        })
+        page.addView(makeText("Управление: свайпы вверх, вниз, влево и вправо.", 13f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(12))
+        }, matchWrap())
+        showPage(page)
+    }
+
+    private fun showMinesweeper() {
+        val page = createGamePage("Сапёр", "Поле 9 × 9, десять мин. Первое открытие всегда безопасное.")
+        val status = makeText("Открой все безопасные клетки. Удерживай клетку, чтобы поставить флажок.", 14f, ink).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(2), dp(8), dp(2), dp(12))
+        }
+        page.addView(status, matchWrap())
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(grid, matchWrap())
+
+        var state = MineState()
+        fun render() {
+            grid.removeAllViews()
+            for (r in 0 until 9) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (c in 0 until 9) {
+                    val isRevealed = state.revealed[r][c]
+                    val isFlagged = state.flagged[r][c]
+                    val cell = TextView(this).apply {
+                        gravity = Gravity.CENTER
+                        textSize = 17f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        minHeight = dp(34)
+                        text = when {
+                            isFlagged && !isRevealed -> "⚑"
+                            !isRevealed -> ""
+                            state.mines[r][c] -> "✹"
+                            state.adjacent[r][c] == 0 -> ""
+                            else -> state.adjacent[r][c].toString()
+                        }
+                        setTextColor(mineNumberColor(state.adjacent[r][c]))
+                        background = roundedCell(
+                            if (isRevealed) Color.rgb(218, 228, 232) else Color.rgb(195, 215, 222),
+                            dp(5).toFloat()
+                        )
+                        setOnClickListener {
+                            if (!state.finished && !state.flagged[r][c]) {
+                                if (!state.started) {
+                                    state.placeMines(r, c)
+                                    state.started = true
+                                }
+                                state.reveal(r, c)
+                                state.checkWin()
+                                status.text = state.statusText()
+                                render()
+                            }
+                        }
+                        setOnLongClickListener {
+                            if (!state.finished && !state.revealed[r][c]) {
+                                state.flagged[r][c] = !state.flagged[r][c]
+                                status.text = state.statusText()
+                                render()
+                            }
+                            true
+                        }
+                    }
+                    row.addView(cell, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+                        leftMargin = dp(1)
+                        rightMargin = dp(1)
+                        topMargin = dp(1)
+                        bottomMargin = dp(1)
+                    })
+                }
+                grid.addView(row, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            }
+        }
+        render()
+        page.addView(actionButton("Новая игра") {
+            state = MineState()
+            status.text = "Открой все безопасные клетки. Удерживай клетку, чтобы поставить флажок."
+            render()
+        }, matchWrap().apply { topMargin = dp(14) })
+        page.addView(makeText("После проигрыша все мины будут показаны. Флажки можно снимать повторным удержанием.", 13f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(10), dp(4), dp(14))
+        }, matchWrap())
+        showPage(page)
+    }
+
+    private fun showCheckers() {
+        val page = createGamePage("Шашки", "Выбери режим и попробуй обыграть компьютер. Взятие обязательно.")
+        var vsComputer = true
+        val status = makeText("Ход светлых", 16f, ink).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        lateinit var board: CheckersBoardView
+        lateinit var modeButton: TextView
+        modeButton = actionButton("Режим: против компьютера") {
+            vsComputer = !vsComputer
+            modeButton.text = if (vsComputer) "Режим: против компьютера" else "Режим: два игрока"
+            board.setVsComputer(vsComputer)
+        }
+        page.addView(modeButton, matchWrap())
+        page.addView(status, matchWrap())
+        board = CheckersBoardView(this, vsComputer) { message -> status.text = message }
+        page.addView(board, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(350)
+        ))
+        page.addView(actionButton("Новая партия") { board.newGame() }, matchWrap().apply {
+            topMargin = dp(12)
+        })
+        page.addView(makeText("Шашки ходят вперёд, дамки — по диагонали на любое свободное расстояние. При взятии нужно продолжать серию. Компьютер планирует несколько ходов вперёд.", 13f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(10), dp(4), dp(12))
+        }, matchWrap())
+        showPage(page)
+    }
+
+    private fun showTicTacToe() {
+        val page = createGamePage("Крестики-нолики", "Первый игрок — X. Можно играть вдвоём или против компьютера.")
+        var vsComputer = true
+        var turn = "X"
+        var finished = false
+        val status = makeText("Твой ход: X", 17f, ink).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(12))
+        }
+        page.addView(status, matchWrap())
+        val grid = GridLayout(this).apply {
+            columnCount = 3
+            rowCount = 3
+            useDefaultMargins = false
+        }
+        page.addView(grid, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(300)
+        ).apply {
+            leftMargin = dp(6)
+            rightMargin = dp(6)
+        })
+        val cells = Array(3) { arrayOfNulls<TextView>(3) }
+        val values = Array(3) { arrayOfNulls<String>(3) }
+        fun render() {
+            for (r in 0..2) for (c in 0..2) cells[r][c]?.text = values[r][c] ?: ""
+        }
+        fun updateAfterMove() {
+            val winner = ticTacToeWinner(values)
+            when {
+                winner != null -> {
+                    finished = true
+                    status.text = "Победили: $winner!"
+                }
+                values.all { line -> line.all { it != null } } -> {
+                    finished = true
+                    status.text = "Ничья!"
+                }
+                else -> {
+                    turn = if (turn == "X") "O" else "X"
+                    status.text = if (vsComputer) "Твой ход: X" else "Ход: $turn"
+                }
+            }
+        }
+        fun reset() {
+            for (r in 0..2) for (c in 0..2) values[r][c] = null
+            turn = "X"
+            finished = false
+            status.text = if (vsComputer) "Твой ход: X" else "Ход: X"
+            render()
+        }
+        val modeButton = actionButton("Режим: против компьютера") { }
+        page.addView(modeButton, matchWrap())
+        modeButton.setOnClickListener {
+            vsComputer = !vsComputer
+            modeButton.text = if (vsComputer) "Режим: против компьютера" else "Режим: два игрока"
+            reset()
+        }
+        for (r in 0..2) {
+            for (c in 0..2) {
+                val cell = TextView(this).apply {
+                    gravity = Gravity.CENTER
+                    textSize = 40f
+                    setTextColor(ink)
+                    background = roundedCell(Color.rgb(218, 232, 237), dp(12).toFloat())
+                    setOnClickListener {
+                        if (finished || values[r][c] != null || (vsComputer && turn != "X")) return@setOnClickListener
+                        values[r][c] = turn
+                        updateAfterMove()
+                        if (!finished && vsComputer) {
+                            val move = bestTicTacToeMove(values)
+                            if (move != null) {
+                                values[move.first][move.second] = "O"
+                                val winner = ticTacToeWinner(values)
+                                when {
+                                    winner != null -> {
+                                        finished = true
+                                        status.text = "Победили: $winner!"
+                                    }
+                                    values.all { line -> line.all { it != null } } -> {
+                                        finished = true
+                                        status.text = "Ничья!"
+                                    }
+                                    else -> {
+                                        turn = "X"
+                                        status.text = "Твой ход: X"
+                                    }
+                                }
+                            }
+                        }
+                        render()
+                    }
+                }
+                cells[r][c] = cell
+                val params = GridLayout.LayoutParams(
+                    GridLayout.spec(r, 1, 1f),
+                    GridLayout.spec(c, 1, 1f)
+                ).apply {
+                    width = 0
+                    height = 0
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                }
+                grid.addView(cell, params)
+            }
+        }
+        page.addView(actionButton("Новая партия") { reset() }, matchWrap().apply {
+            topMargin = dp(14)
+        })
+        page.addView(makeText("Компьютер играет оптимально и не должен проигрывать при безошибочной игре человека.", 13f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(10), dp(4), dp(12))
+        }, matchWrap())
+        showPage(page)
+    }
+
+    private fun ticTacToeWinner(board: Array<Array<String?>>): String? {
+        val lines = mutableListOf<List<String?>>()
+        for (i in 0..2) {
+            lines.add((0..2).map { c -> board[i][c] })
+            lines.add((0..2).map { r -> board[r][i] })
+        }
+        lines.add((0..2).map { i -> board[i][i] })
+        lines.add((0..2).map { i -> board[i][2 - i] })
+        return lines.firstOrNull { it[0] != null && it[0] == it[1] && it[1] == it[2] }?.get(0)
+    }
+
+    private fun bestTicTacToeMove(board: Array<Array<String?>>): Pair<Int, Int>? {
+        var bestScore = Int.MIN_VALUE
+        var bestMove: Pair<Int, Int>? = null
+        for (r in 0..2) for (c in 0..2) {
+            if (board[r][c] != null) continue
+            board[r][c] = "O"
+            val score = minimaxTicTacToe(board, false, 0)
+            board[r][c] = null
+            if (score > bestScore) {
+                bestScore = score
+                bestMove = r to c
+            }
+        }
+        return bestMove
+    }
+
+    private fun minimaxTicTacToe(board: Array<Array<String?>>, maximizingO: Boolean, depth: Int): Int {
+        when (ticTacToeWinner(board)) {
+            "O" -> return 10 - depth
+            "X" -> return depth - 10
+        }
+        if (board.all { row -> row.all { it != null } }) return 0
+        var best = if (maximizingO) Int.MIN_VALUE else Int.MAX_VALUE
+        for (r in 0..2) for (c in 0..2) {
+            if (board[r][c] != null) continue
+            board[r][c] = if (maximizingO) "O" else "X"
+            val score = minimaxTicTacToe(board, !maximizingO, depth + 1)
+            board[r][c] = null
+            best = if (maximizingO) maxOf(best, score) else minOf(best, score)
+        }
+        return best
+    }
+
+    private fun createGamePage(title: String, description: String): LinearLayout {
+        currentPageIsGame = true
+        val page = createPage()
+        page.addView(actionButton("← Все игры") { showGameHub() }, matchWrap())
+        page.addView(makeTitle(title, 27f, true).apply {
+            setPadding(0, dp(18), 0, dp(4))
+        }, matchWrap())
+        page.addView(makeText(description, 14f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), 0, dp(4), dp(8))
+        }, matchWrap())
+        return page
+    }
+
+    private fun createPage(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(18), dp(18), dp(18), dp(24))
+        background = roundedBackground(pageBackground, dp(22).toFloat())
+    }
+
+    private fun showPage(page: LinearLayout) {
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(pageBackground)
+            addView(page)
+        }
+        setContentView(scroll)
+    }
+
+    private fun gameCard(title: String, description: String, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(15), dp(18), dp(15))
+            background = roundedBackground(Color.WHITE, dp(16).toFloat())
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+            addView(makeTitle(title, 19f, true).apply { gravity = Gravity.START }, matchWrap())
+            addView(makeText(description, 13f, muted).apply {
+                setPadding(0, dp(4), 0, 0)
+            }, matchWrap())
+        }
+
+    private fun actionButton(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        textSize = 16f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        setPadding(dp(12), dp(14), dp(12), dp(14))
+        background = roundedBackground(accent, dp(12).toFloat())
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun makeTitle(value: String, size: Float, bold: Boolean = false): TextView = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(ink)
+        gravity = Gravity.CENTER
+        if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+    }
+
+    private fun makeText(value: String, size: Float, color: Int): TextView = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+    }
+
+    private fun roundedBackground(color: Int, radius: Float) =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius
+        }
+
+    private fun roundedCell(color: Int, radius: Float) = roundedBackground(color, radius)
+
+    private fun mineNumberColor(number: Int): Int = when (number) {
+        1 -> Color.rgb(38, 93, 179)
+        2 -> Color.rgb(40, 130, 75)
+        3 -> Color.rgb(190, 65, 60)
+        4 -> Color.rgb(90, 68, 150)
+        5 -> Color.rgb(145, 75, 43)
+        else -> ink
+    }
+
+    private fun matchWrap() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    )
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private class MineState {
+        val mines = Array(9) { BooleanArray(9) }
+        val revealed = Array(9) { BooleanArray(9) }
+        val flagged = Array(9) { BooleanArray(9) }
+        val adjacent = Array(9) { IntArray(9) }
+        var started = false
+        var finished = false
+        var won = false
+
+        fun placeMines(safeRow: Int, safeCol: Int) {
+            val candidates = mutableListOf<Pair<Int, Int>>()
+            for (r in 0 until 9) for (c in 0 until 9) {
+                if (r != safeRow || c != safeCol) candidates.add(r to c)
+            }
+            candidates.shuffle()
+            for ((r, c) in candidates.take(10)) mines[r][c] = true
+            for (r in 0 until 9) for (c in 0 until 9) {
+                adjacent[r][c] = neighbors(r, c).count { mines[it.first][it.second] }
+            }
+        }
+
+        fun reveal(row: Int, col: Int) {
+            if (row !in 0..8 || col !in 0..8 || revealed[row][col] || flagged[row][col] || finished) return
+            revealed[row][col] = true
+            if (mines[row][col]) {
+                finished = true
+                for (r in 0 until 9) for (c in 0 until 9) {
+                    if (mines[r][c]) revealed[r][c] = true
+                }
+                return
+            }
+            if (adjacent[row][col] == 0) {
+                for ((r, c) in neighbors(row, col)) {
+                    if (!revealed[r][c] && !mines[r][c]) reveal(r, c)
+                }
+            }
+        }
+
+        fun checkWin() {
+            if (!finished && (0 until 9).sumOf { r -> revealed[r].count { it } } == 71) {
+                finished = true
+                won = true
+            }
+        }
+
+        fun statusText(): String = when {
+            won -> "Победа! Все безопасные клетки открыты."
+            finished -> "Бум! Это была мина. Начни новую игру."
+            else -> "Флажки: ${(0 until 9).sumOf { r -> flagged[r].count { it } }} / 10"
+        }
+
+        private fun neighbors(row: Int, col: Int): List<Pair<Int, Int>> {
+            val result = mutableListOf<Pair<Int, Int>>()
+            for (dr in -1..1) for (dc in -1..1) {
+                if (dr == 0 && dc == 0) continue
+                val r = row + dr
+                val c = col + dc
+                if (r in 0..8 && c in 0..8) result.add(r to c)
+            }
+            return result
+        }
+    }
+}
+
+private class Game2048View(
+    context: android.content.Context,
+    private val onStateChanged: (score: Int, won: Boolean, finished: Boolean) -> Unit
+) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val board = Array(4) { IntArray(4) }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var score = 0
+    private var hasWon = false
+    private var isFinished = false
+    private var downX = 0f
+    private var downY = 0f
+    private val gap = 7f * density
+    private val corner = 7f * density
+
+    init {
+        newGame()
+    }
+
+    fun newGame() {
+        for (r in 0..3) board[r].fill(0)
+        score = 0
+        hasWon = false
+        isFinished = false
+        spawnTile()
+        spawnTile()
+        notifyChange()
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val side = min(width.toFloat(), height.toFloat())
+        val left = (width - side) / 2f
+        val top = (height - side) / 2f
+        paint.color = Color.rgb(187, 173, 160)
+        canvas.drawRoundRect(RectF(left, top, left + side, top + side), 12f * density, 12f * density, paint)
+        val cell = (side - gap * 5f) / 4f
+        for (r in 0..3) for (c in 0..3) {
+            val x = left + gap + c * (cell + gap)
+            val y = top + gap + r * (cell + gap)
+            val value = board[r][c]
+            paint.color = tileColor(value)
+            canvas.drawRoundRect(RectF(x, y, x + cell, y + cell), corner, corner, paint)
+            if (value != 0) {
+                paint.color = if (value <= 4) Color.rgb(105, 94, 82) else Color.WHITE
+                paint.textAlign = Paint.Align.CENTER
+                paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+                paint.textSize = cell * if (value >= 1024) 0.28f else if (value >= 128) 0.32f else 0.38f
+                val baseline = y + cell / 2f - (paint.ascent() + paint.descent()) / 2f
+                canvas.drawText(value.toString(), x + cell / 2f, baseline, paint)
+            }
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                val dx = event.x - downX
+                val dy = event.y - downY
+                if (maxOf(abs(dx), abs(dy)) > 28f * density) {
+                    if (abs(dx) > abs(dy)) move(if (dx > 0) Direction.RIGHT else Direction.LEFT)
+                    else move(if (dy > 0) Direction.DOWN else Direction.UP)
+                }
+                performClick()
+                return true
+            }
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    private enum class Direction { LEFT, RIGHT, UP, DOWN }
+
+    private fun move(direction: Direction) {
+        if (isFinished) return
+        var changed = false
+        for (lineIndex in 0..3) {
+            val values = (0..3).map { step ->
+                val (r, c) = when (direction) {
+                    Direction.LEFT -> lineIndex to step
+                    Direction.RIGHT -> lineIndex to (3 - step)
+                    Direction.UP -> step to lineIndex
+                    Direction.DOWN -> (3 - step) to lineIndex
+                }
+                board[r][c]
+            }
+            val merged = merge(values)
+            if (merged != values) changed = true
+            for (step in 0..3) {
+                val (r, c) = when (direction) {
+                    Direction.LEFT -> lineIndex to step
+                    Direction.RIGHT -> lineIndex to (3 - step)
+                    Direction.UP -> step to lineIndex
+                    Direction.DOWN -> (3 - step) to lineIndex
+                }
+                board[r][c] = merged[step]
+            }
+        }
+        if (changed) {
+            spawnTile()
+            if (!hasWon && board.any { row -> row.any { it == 2048 } }) hasWon = true
+            if (!canMove()) isFinished = true
+            notifyChange()
+            invalidate()
+        }
+    }
+
+    private fun merge(values: List<Int>): List<Int> {
+        val compact = values.filter { it != 0 }.toMutableList()
+        val result = mutableListOf<Int>()
+        var i = 0
+        while (i < compact.size) {
+            if (i + 1 < compact.size && compact[i] == compact[i + 1]) {
+                val merged = compact[i] * 2
+                result.add(merged)
+                score += merged
+                i += 2
+            } else {
+                result.add(compact[i])
+                i++
+            }
+        }
+        while (result.size < 4) result.add(0)
+        return result
+    }
+
+    private fun spawnTile() {
+        val empty = mutableListOf<Pair<Int, Int>>()
+        for (r in 0..3) for (c in 0..3) if (board[r][c] == 0) empty.add(r to c)
+        if (empty.isNotEmpty()) {
+            val (r, c) = empty.random()
+            board[r][c] = if (Random.nextInt(10) == 0) 4 else 2
+        }
+    }
+
+    private fun canMove(): Boolean {
+        for (r in 0..3) for (c in 0..3) {
+            if (board[r][c] == 0) return true
+            if (r < 3 && board[r][c] == board[r + 1][c]) return true
+            if (c < 3 && board[r][c] == board[r][c + 1]) return true
+        }
+        return false
+    }
+
+    private fun notifyChange() = onStateChanged(score, hasWon, isFinished)
+
+    private fun tileColor(value: Int): Int = when (value) {
+        0 -> Color.rgb(205, 193, 180)
+        2 -> Color.rgb(238, 228, 218)
+        4 -> Color.rgb(237, 224, 200)
+        8 -> Color.rgb(242, 177, 121)
+        16 -> Color.rgb(245, 149, 99)
+        32 -> Color.rgb(246, 124, 95)
+        64 -> Color.rgb(246, 94, 59)
+        128 -> Color.rgb(237, 207, 114)
+        256 -> Color.rgb(237, 204, 97)
+        512 -> Color.rgb(237, 200, 80)
+        1024 -> Color.rgb(237, 197, 63)
+        else -> Color.rgb(237, 194, 46)
+    }
+}
+
+private class CheckersBoardView(
+    context: android.content.Context,
+    private var vsComputer: Boolean,
+    private val onStatusChanged: (String) -> Unit
+) : View(context) {
+    private data class Piece(val side: Int, var king: Boolean = false)
+    private data class Move(
+        val fromRow: Int,
+        val fromCol: Int,
+        val toRow: Int,
+        val toCol: Int,
+        val captured: Pair<Int, Int>? = null
+    )
+
+    private val board = Array(8) { arrayOfNulls<Piece>(8) }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val aiHandler = Handler(Looper.getMainLooper())
+    private var aiRunnable: Runnable? = null
+    private var turn = 1
+    private var selected: Pair<Int, Int>? = null
+    private var mustContinue = false
+    private var gameFinished = false
+
+    init { newGame() }
+
+    fun setVsComputer(enabled: Boolean) {
+        vsComputer = enabled
+        aiRunnable?.let(aiHandler::removeCallbacks)
+        aiRunnable = null
+        if (gameFinished) return
+        setStatus(when {
+            vsComputer && turn == 2 -> "Компьютер думает…"
+            turn == 1 -> "Твой ход — светлые"
+            else -> "Ход тёмных"
+        })
+        if (vsComputer && turn == 2) scheduleComputerMove()
+        invalidate()
+    }
+
+    fun newGame() {
+        aiRunnable?.let(aiHandler::removeCallbacks)
+        aiRunnable = null
+        for (r in 0..7) for (c in 0..7) board[r][c] = null
+        for (r in 0..2) for (c in 0..7) if ((r + c) % 2 == 1) board[r][c] = Piece(2)
+        for (r in 5..7) for (c in 0..7) if ((r + c) % 2 == 1) board[r][c] = Piece(1)
+        turn = 1
+        selected = null
+        mustContinue = false
+        gameFinished = false
+        setStatus("Твой ход — светлые")
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        aiRunnable?.let(aiHandler::removeCallbacks)
+        aiRunnable = null
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val side = min(width.toFloat(), height.toFloat())
+        val left = (width - side) / 2f
+        val top = (height - side) / 2f
+        val cell = side / 8f
+        for (r in 0..7) for (c in 0..7) {
+            val x = left + c * cell
+            val y = top + r * cell
+            paint.color = if ((r + c) % 2 == 0) Color.rgb(232, 221, 202) else Color.rgb(117, 83, 66)
+            canvas.drawRect(x, y, x + cell, y + cell, paint)
+            if (selected == (r to c)) {
+                paint.color = Color.rgb(86, 190, 145)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 3f * resources.displayMetrics.density
+                canvas.drawRect(x + 2, y + 2, x + cell - 2, y + cell - 2, paint)
+                paint.style = Paint.Style.FILL
+            }
+        }
+        selected?.let { (r, c) ->
+            for (move in legalMovesForPiece(board, turn, r, c)) {
+                val cx = left + (move.toCol + 0.5f) * cell
+                val cy = top + (move.toRow + 0.5f) * cell
+                paint.color = Color.argb(175, 115, 220, 165)
+                canvas.drawCircle(cx, cy, cell * 0.15f, paint)
+            }
+        }
+        for (r in 0..7) for (c in 0..7) {
+            val piece = board[r][c] ?: continue
+            val cx = left + (c + 0.5f) * cell
+            val cy = top + (r + 0.5f) * cell
+            val radius = cell * 0.36f
+            paint.color = if (piece.side == 1) Color.rgb(239, 230, 211) else Color.rgb(49, 54, 60)
+            canvas.drawCircle(cx, cy, radius, paint)
+            paint.color = if (piece.side == 1) Color.rgb(166, 145, 116) else Color.rgb(18, 22, 27)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = cell * 0.045f
+            canvas.drawCircle(cx, cy, radius * 0.82f, paint)
+            paint.style = Paint.Style.FILL
+            if (piece.king) {
+                paint.color = if (piece.side == 1) Color.rgb(145, 79, 35) else Color.rgb(245, 206, 93)
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = cell * 0.43f
+                paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+                val baseline = cy - (paint.ascent() + paint.descent()) / 2f
+                canvas.drawText("Д", cx, baseline, paint)
+            }
+        }
+        if (vsComputer && turn == 2 && !gameFinished) {
+            paint.color = Color.argb(125, 22, 32, 40)
+            canvas.drawRect(left, top, left + side, top + side, paint)
+            paint.color = Color.WHITE
+            paint.textSize = 17f * resources.displayMetrics.density
+            paint.textAlign = Paint.Align.CENTER
+            canvas.drawText("Ход компьютера…", width / 2f, top + side / 2f, paint)
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (vsComputer && turn == 2) return true
+        if (event.action == MotionEvent.ACTION_UP && !gameFinished) {
+            val side = min(width.toFloat(), height.toFloat())
+            val left = (width - side) / 2f
+            val top = (height - side) / 2f
+            val cell = side / 8f
+            val col = ((event.x - left) / cell).toInt()
+            val row = ((event.y - top) / cell).toInt()
+            if (row in 0..7 && col in 0..7) handleSquare(row, col)
+            performClick()
+            return true
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    private fun handleSquare(row: Int, col: Int) {
+        val current = selected
+        if (current != null) {
+            val possible = legalMovesForPiece(board, turn, current.first, current.second)
+            val move = possible.firstOrNull { it.toRow == row && it.toCol == col }
+            if (move != null) {
+                executeMove(move)
+                return
+            }
+            if (mustContinue) return
+            if (row == current.first && col == current.second) {
+                selected = null
+            } else if (board[row][col]?.side == turn && legalMovesForPiece(board, turn, row, col).isNotEmpty()) {
+                selected = row to col
+            } else {
+                selected = null
+            }
+        } else if (board[row][col]?.side == turn && legalMovesForPiece(board, turn, row, col).isNotEmpty()) {
+            selected = row to col
+        }
+        invalidate()
+    }
+
+    private fun executeMove(move: Move) {
+        applyMove(board, move)
+        if (move.captured != null && captureMovesForPiece(board, move.toRow, move.toCol).isNotEmpty()) {
+            selected = move.toRow to move.toCol
+            mustContinue = true
+            setStatus(if (vsComputer && turn == 2) "Компьютер продолжает взятие…" else "${sideName(turn)}: продолжай взятие")
+            invalidate()
+            if (vsComputer && turn == 2) scheduleComputerMove()
+            return
+        }
+
+        turn = otherSide(turn)
+        selected = null
+        mustContinue = false
+        val winner = when {
+            piecesCount(board, turn) == 0 -> otherSide(turn)
+            allMoves(board, turn).isEmpty() -> otherSide(turn)
+            else -> 0
+        }
+        if (winner != 0) {
+            gameFinished = true
+            setStatus("Победили ${sideName(winner).lowercase()}!")
+        } else if (vsComputer && turn == 2) {
+            setStatus("Компьютер думает…")
+            scheduleComputerMove()
+        } else {
+            setStatus(if (turn == 1) "Твой ход — светлые" else "Ход тёмных")
+        }
+        invalidate()
+    }
+
+    private fun scheduleComputerMove() {
+        aiRunnable?.let(aiHandler::removeCallbacks)
+        val task = Runnable {
+            if (!vsComputer || turn != 2 || gameFinished || !isAttachedToWindow) return@Runnable
+            val move = chooseComputerMove()
+            if (move == null) {
+                gameFinished = true
+                setStatus("Победа! У компьютера нет доступных ходов.")
+                invalidate()
+            } else {
+                selected = move.fromRow to move.fromCol
+                executeMove(move)
+            }
+        }
+        aiRunnable = task
+        aiHandler.postDelayed(task, 420L)
+    }
+
+    private fun chooseComputerMove(): Move? {
+        val moves = if (mustContinue && selected != null) {
+            legalMovesForPiece(board, 2, selected!!.first, selected!!.second)
+        } else {
+            allMoves(board, 2)
+        }
+        if (moves.isEmpty()) return null
+        var bestMove: Move? = null
+        var bestScore = Int.MIN_VALUE
+        for (move in moves) {
+            val next = copyBoard(board)
+            applyMove(next, move)
+            val continuing = move.captured != null && captureMovesForPiece(next, move.toRow, move.toCol).isNotEmpty()
+            val nextSide = if (continuing) 2 else 1
+            val forcedFrom = if (continuing) move.toRow to move.toCol else null
+            val score = search(next, nextSide, 3, Int.MIN_VALUE + 1, Int.MAX_VALUE - 1, 0, forcedFrom)
+            if (score > bestScore) {
+                bestScore = score
+                bestMove = move
+            }
+        }
+        return bestMove
+    }
+
+    private fun search(
+        position: Array<Array<Piece?>>,
+        sideToMove: Int,
+        depth: Int,
+        alphaStart: Int,
+        betaStart: Int,
+        ply: Int,
+        forcedFrom: Pair<Int, Int>? = null
+    ): Int {
+        val moves = if (forcedFrom != null) {
+            captureMovesForPiece(position, forcedFrom.first, forcedFrom.second)
+        } else {
+            allMoves(position, sideToMove)
+        }
+        if (moves.isEmpty()) return if (sideToMove == 1) 100_000 + ply else -100_000 - ply
+        if (depth <= 0) return evaluate(position)
+
+        var alpha = alphaStart
+        var beta = betaStart
+        if (sideToMove == 2) {
+            var best = Int.MIN_VALUE
+            for (move in moves) {
+                val next = copyBoard(position)
+                applyMove(next, move)
+                val samePlayerContinues = move.captured != null && captureMovesForPiece(next, move.toRow, move.toCol).isNotEmpty()
+                val nextSide = if (samePlayerContinues) sideToMove else 1
+                val nextForced = if (samePlayerContinues) move.toRow to move.toCol else null
+                best = maxOf(best, search(next, nextSide, depth - 1, alpha, beta, ply + 1, nextForced))
+                alpha = maxOf(alpha, best)
+                if (beta <= alpha) break
+            }
+            return best
+        } else {
+            var best = Int.MAX_VALUE
+            for (move in moves) {
+                val next = copyBoard(position)
+                applyMove(next, move)
+                val samePlayerContinues = move.captured != null && captureMovesForPiece(next, move.toRow, move.toCol).isNotEmpty()
+                val nextSide = if (samePlayerContinues) sideToMove else 2
+                val nextForced = if (samePlayerContinues) move.toRow to move.toCol else null
+                best = minOf(best, search(next, nextSide, depth - 1, alpha, beta, ply + 1, nextForced))
+                beta = minOf(beta, best)
+                if (beta <= alpha) break
+            }
+            return best
+        }
+    }
+
+    private fun evaluate(position: Array<Array<Piece?>>): Int {
+        var score = 0
+        for (r in 0..7) for (c in 0..7) {
+            val piece = position[r][c] ?: continue
+            val material = if (piece.king) 185 else 100
+            val advance = if (piece.side == 2) r * 3 else (7 - r) * 3
+            val center = (3 - kotlin.math.abs(3.5f - c)).toInt() * 2
+            val value = material + advance + center
+            score += if (piece.side == 2) value else -value
+        }
+        return score
+    }
+
+    private fun legalMovesForPiece(position: Array<Array<Piece?>>, side: Int, row: Int, col: Int): List<Move> {
+        val piece = position[row][col] ?: return emptyList()
+        if (piece.side != side) return emptyList()
+        val captures = allCaptureMoves(position, side)
+        return if (captures.isNotEmpty()) captures.filter { it.fromRow == row && it.fromCol == col }
+        else simpleMovesForPiece(position, row, col)
+    }
+
+    private fun allMoves(position: Array<Array<Piece?>>, side: Int): List<Move> {
+        val captures = allCaptureMoves(position, side)
+        if (captures.isNotEmpty()) return captures
+        val result = mutableListOf<Move>()
+        for (r in 0..7) for (c in 0..7) if (position[r][c]?.side == side) {
+            result.addAll(simpleMovesForPiece(position, r, c))
+        }
+        return result
+    }
+
+    private fun allCaptureMoves(position: Array<Array<Piece?>>, side: Int): List<Move> {
+        val result = mutableListOf<Move>()
+        for (r in 0..7) for (c in 0..7) if (position[r][c]?.side == side) {
+            result.addAll(captureMovesForPiece(position, r, c))
+        }
+        return result
+    }
+
+    private fun captureMovesForPiece(position: Array<Array<Piece?>>, row: Int, col: Int): List<Move> {
+        val piece = position[row][col] ?: return emptyList()
+        val result = mutableListOf<Move>()
+        val directions = listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)
+        if (!piece.king) {
+            for ((dr, dc) in directions) {
+                val middleR = row + dr
+                val middleC = col + dc
+                val targetR = row + 2 * dr
+                val targetC = col + 2 * dc
+                if (inside(targetR, targetC) && position[middleR][middleC]?.side == otherSide(piece.side) && position[targetR][targetC] == null) {
+                    result.add(Move(row, col, targetR, targetC, middleR to middleC))
+                }
+            }
+        } else {
+            for ((dr, dc) in directions) {
+                var r = row + dr
+                var c = col + dc
+                var enemy: Pair<Int, Int>? = null
+                while (inside(r, c)) {
+                    val target = position[r][c]
+                    if (target != null) {
+                        if (target.side == piece.side || enemy != null) break
+                        enemy = r to c
+                    } else if (enemy != null) {
+                        result.add(Move(row, col, r, c, enemy))
+                    }
+                    r += dr
+                    c += dc
+                }
+            }
+        }
+        return result
+    }
+
+    private fun simpleMovesForPiece(position: Array<Array<Piece?>>, row: Int, col: Int): List<Move> {
+        val piece = position[row][col] ?: return emptyList()
+        val result = mutableListOf<Move>()
+        val directions = if (piece.king) listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)
+        else if (piece.side == 1) listOf(-1 to -1, -1 to 1) else listOf(1 to -1, 1 to 1)
+        for ((dr, dc) in directions) {
+            var r = row + dr
+            var c = col + dc
+            while (inside(r, c) && position[r][c] == null) {
+                result.add(Move(row, col, r, c))
+                if (!piece.king) break
+                r += dr
+                c += dc
+            }
+        }
+        return result
+    }
+
+    private fun applyMove(position: Array<Array<Piece?>>, move: Move) {
+        val piece = position[move.fromRow][move.fromCol] ?: return
+        position[move.fromRow][move.fromCol] = null
+        position[move.toRow][move.toCol] = piece
+        move.captured?.let { (r, c) -> position[r][c] = null }
+        if ((piece.side == 1 && move.toRow == 0) || (piece.side == 2 && move.toRow == 7)) piece.king = true
+    }
+
+    private fun copyBoard(source: Array<Array<Piece?>>): Array<Array<Piece?>> =
+        Array(8) { r -> Array(8) { c -> source[r][c]?.let { Piece(it.side, it.king) } } }
+
+    private fun piecesCount(position: Array<Array<Piece?>>, side: Int): Int =
+        position.sumOf { row -> row.count { it?.side == side } }
+
+    private fun inside(row: Int, col: Int) = row in 0..7 && col in 0..7
+    private fun otherSide(side: Int) = if (side == 1) 2 else 1
+    private fun sideName(side: Int) = if (side == 1) "Светлые" else "Тёмные"
+    private fun setStatus(value: String) = onStatusChanged(value)
+}

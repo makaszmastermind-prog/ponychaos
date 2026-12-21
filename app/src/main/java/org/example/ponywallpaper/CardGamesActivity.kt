@@ -1,0 +1,1167 @@
+package org.example.ponywallpaper
+
+import android.app.Activity
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlin.random.Random
+
+private object CardGamePalette {
+    val page = Color.rgb(242, 247, 250)
+    val ink = Color.rgb(35, 54, 68)
+    val muted = Color.rgb(83, 101, 113)
+    val accent = Color.rgb(24, 132, 145)
+    val player = Color.rgb(222, 243, 235)
+    val opponent = Color.rgb(250, 229, 226)
+    val neutral = Color.rgb(232, 237, 241)
+    val red = Color.rgb(190, 62, 70)
+    val black = Color.rgb(40, 50, 58)
+}
+
+abstract class CardGameBaseActivity : Activity() {
+    protected fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    protected fun page(title: String, description: String): LinearLayout {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(16), dp(16), dp(16), dp(24))
+            background = rounded(CardGamePalette.page, dp(18).toFloat())
+        }
+        root.addView(button("← Все игры") { finish() }, matchWrap().apply { bottomMargin = dp(8) })
+        root.addView(label(title, 26f, CardGamePalette.ink, true).apply {
+            setPadding(0, dp(12), 0, dp(4))
+        }, matchWrap())
+        root.addView(label(description, 13f, CardGamePalette.muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), 0, dp(4), dp(12))
+        }, matchWrap())
+        return root
+    }
+
+    protected fun label(textValue: String, size: Float, color: Int, bold: Boolean = false): TextView = TextView(this).apply {
+        text = textValue
+        textSize = size
+        setTextColor(color)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+    }
+
+    protected fun button(textValue: String, action: () -> Unit): TextView = TextView(this).apply {
+        text = textValue
+        textSize = 15f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        setPadding(dp(12), dp(13), dp(12), dp(13))
+        background = rounded(CardGamePalette.accent, dp(12).toFloat())
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { action() }
+    }
+
+    protected fun playingCard(
+        textValue: String,
+        backgroundColor: Int,
+        foregroundColor: Int,
+        widthDp: Int,
+        heightDp: Int,
+        size: Float = 15f,
+        action: () -> Unit
+    ): TextView = TextView(this).apply {
+        text = textValue
+        textSize = size
+        gravity = Gravity.CENTER
+        setTextColor(foregroundColor)
+        setTypeface(typeface, Typeface.BOLD)
+        setPadding(dp(3), dp(4), dp(3), dp(4))
+        background = rounded(backgroundColor, dp(8).toFloat())
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { action() }
+        layoutParams = LinearLayout.LayoutParams(dp(widthDp), dp(heightDp)).apply {
+            leftMargin = dp(3)
+            rightMargin = dp(3)
+            topMargin = dp(3)
+            bottomMargin = dp(3)
+        }
+    }
+
+    protected fun rounded(color: Int, radius: Float): GradientDrawable = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = radius
+    }
+
+    protected fun show(root: View) {
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(CardGamePalette.page)
+            addView(root)
+        }
+        setContentView(scroll)
+    }
+
+    protected fun matchWrap() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    )
+
+    protected fun horizontalScroll(row: LinearLayout): HorizontalScrollView = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = true
+        addView(row, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
+        ))
+    }
+}
+
+class PortauActivity : CardGameBaseActivity() {
+    private val botHandler = Handler(Looper.getMainLooper())
+    private lateinit var model: PortauModel
+    private lateinit var status: TextView
+    private lateinit var scoreLine: TextView
+    private lateinit var opponentHandRow: LinearLayout
+    private lateinit var boardRow: LinearLayout
+    private lateinit var handRow: LinearLayout
+    private lateinit var tradeOneButton: TextView
+    private lateinit var tradeAllButton: TextView
+    private var selectedCardIndex: Int? = null
+    private var screenActive = true
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        model = PortauModel()
+        model.newGame()
+        buildScreen()
+        render()
+    }
+
+    override fun onDestroy() {
+        screenActive = false
+        botHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun buildScreen() {
+        val root = page(
+            "Портау",
+            "Заполняй слоты от туза до короля. Очки зависят от расстояния до соседних карт. Игра против компьютера."
+        )
+        status = label("Твой ход", 15f, CardGamePalette.ink, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(6))
+        }
+        root.addView(status, matchWrap())
+        scoreLine = label("Ты: 0 · Соперник: 0", 14f, CardGamePalette.muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(12))
+        }
+        root.addView(scoreLine, matchWrap())
+
+        root.addView(label("Рука соперника · карты закрыты", 13f, CardGamePalette.ink, true).apply {
+            setPadding(0, dp(2), 0, dp(3))
+        }, matchWrap())
+        opponentHandRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(horizontalScroll(opponentHandRow), matchWrap())
+
+        root.addView(label("Игровое поле · нажми на слот после выбора карты", 13f, CardGamePalette.ink, true).apply {
+            setPadding(0, dp(4), 0, dp(4))
+        }, matchWrap())
+        boardRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(horizontalScroll(boardRow), matchWrap())
+
+        root.addView(label("Твоя рука", 14f, CardGamePalette.ink, true).apply {
+            setPadding(0, dp(12), 0, dp(3))
+        }, matchWrap())
+        handRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(horizontalScroll(handRow), matchWrap())
+
+        tradeOneButton = button("Обменять выбранную карту · −1 очко") {
+            val index = selectedCardIndex ?: return@button
+            if (model.tradePlayerCard(index)) {
+                selectedCardIndex = null
+                render()
+            } else {
+                status.text = model.status
+                renderControlsOnly()
+            }
+        }
+        root.addView(tradeOneButton, matchWrap().apply { topMargin = dp(10) })
+
+        tradeAllButton = button("Сменить всю руку и пропустить ход") {
+            if (model.tradeAllPlayerHand()) {
+                selectedCardIndex = null
+                render()
+                scheduleBot()
+            } else {
+                status.text = model.status
+                renderControlsOnly()
+            }
+        }
+        root.addView(tradeAllButton, matchWrap().apply { topMargin = dp(8) })
+        root.addView(button("Новая партия") {
+            botHandler.removeCallbacksAndMessages(null)
+            model.newGame()
+            selectedCardIndex = null
+            render()
+        }, matchWrap().apply { topMargin = dp(8) })
+        root.addView(label(
+            "Рука соперника показана рубашкой вверх. На поле видны занятые слоты, но масть сыгранной соперником карты скрыта. Правила очков: 2 — нет двух соседних карт; 4 — расстояния разные; 7 — одинаковые. Джокер ставится в любой свободный слот. Подходящей картой можно забрать джокер без очков. До четырёх одиночных обменов за партию; новая карта недоступна для повторного обмена в том же ходу.",
+            12f, CardGamePalette.muted
+        ).apply { setPadding(dp(2), dp(12), dp(2), dp(4)) }, matchWrap())
+        show(root)
+    }
+
+    private fun render() {
+        status.text = model.status
+        scoreLine.text = "Ты: ${model.playerScore} · Соперник: ${model.botScore} (${model.botCardCount} карт) · Обмены: ${model.playerTradesLeft}/4"
+        opponentHandRow.removeAllViews()
+        repeat(model.botCardCount) {
+            val cardBack = playingCard("✦", CardGamePalette.ink, Color.rgb(245, 220, 150), 48, 62, 18f) {}
+            cardBack.isClickable = false
+            cardBack.isFocusable = false
+            opponentHandRow.addView(cardBack)
+        }
+        boardRow.removeAllViews()
+        for (slot in 0 until 13) {
+            val placed = model.board[slot]
+            val labelText = when {
+                placed == null -> PortauCard.slotNames[slot]
+                placed.owner == 1 -> "${PortauCard.slotNames[slot]}\n◆"
+                else -> placed.card.displayName()
+            }
+            val background = when {
+                placed == null -> CardGamePalette.neutral
+                placed.owner == 0 -> CardGamePalette.player
+                placed.owner == 1 -> CardGamePalette.opponent
+                else -> Color.WHITE
+            }
+            val foreground = if (placed?.owner == 1) CardGamePalette.ink
+                else placed?.card?.foregroundColor() ?: CardGamePalette.ink
+            boardRow.addView(playingCard(labelText, background, foreground, 48, 76, 12f) {
+                val selected = selectedCardIndex
+                if (selected == null) {
+                    model.status = if (placed == null) "Сначала выбери карту в руке." else "Этот слот уже занят."
+                    render()
+                } else if (model.playPlayerCard(selected, slot)) {
+                    selectedCardIndex = null
+                    render()
+                    scheduleBot()
+                } else {
+                    status.text = model.status
+                }
+            })
+        }
+
+        handRow.removeAllViews()
+        model.playerHand.forEachIndexed { index, card ->
+            val chosen = selectedCardIndex == index
+            handRow.addView(playingCard(
+                card.displayName(),
+                if (chosen) CardGamePalette.accent else Color.WHITE,
+                if (chosen) Color.WHITE else card.foregroundColor(),
+                66, 94, 15f
+            ) {
+                selectedCardIndex = if (selectedCardIndex == index) null else index
+                model.status = if (selectedCardIndex == null) "Твой ход." else "Выбрана ${card.displayName()}. Выбери подходящий слот."
+                render()
+            })
+        }
+        renderControlsOnly()
+    }
+
+    private fun renderControlsOnly() {
+        val index = selectedCardIndex
+        val canTrade = index != null && model.canTradePlayerCard(index)
+        tradeOneButton.isEnabled = canTrade && model.playerTurn && !model.finished
+        tradeOneButton.alpha = if (tradeOneButton.isEnabled) 1f else 0.48f
+        tradeAllButton.visibility = if (model.playerTurn && !model.finished && !model.hasPlayerMove()) View.VISIBLE else View.GONE
+        tradeAllButton.isEnabled = model.playerTurn && !model.finished && !model.hasPlayerMove()
+        if (model.finished) {
+            tradeAllButton.visibility = View.GONE
+            tradeOneButton.isEnabled = false
+            tradeOneButton.alpha = 0.48f
+        }
+    }
+
+    private fun scheduleBot() {
+        if (model.finished || model.playerTurn) return
+        botHandler.removeCallbacksAndMessages(null)
+        botHandler.postDelayed({
+            if (screenActive && !isFinishing && !model.finished && !model.playerTurn) {
+                model.playBotTurn()
+                selectedCardIndex = null
+                render()
+            }
+        }, 650L)
+    }
+}
+
+private data class PortauCard(
+    val id: Int,
+    val rank: Int?,
+    val suit: Int?,
+    val joker: Boolean = false
+) {
+    fun displayName(): String = if (joker) "ДЖОКЕР" else "${rankNames[rank ?: 0]}\n${suitSymbols[suit ?: 0]}"
+    fun foregroundColor(): Int = if (suit == 1 || suit == 2) CardGamePalette.red else CardGamePalette.black
+
+    companion object {
+        val rankNames = listOf("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
+        val slotNames = rankNames
+        val suitSymbols = listOf("♠", "♥", "♦", "♣")
+    }
+}
+
+private data class PortauPlaced(val card: PortauCard, val owner: Int)
+
+private class PortauModel {
+    val board = arrayOfNulls<PortauPlaced>(13)
+    val playerHand = mutableListOf<PortauCard>()
+    private val botHand = mutableListOf<PortauCard>()
+    private val drawPile = mutableListOf<PortauCard>()
+    private val discardPile = mutableListOf<PortauCard>()
+    private val playerLockedCardIds = mutableSetOf<Int>()
+    private val botLockedCardIds = mutableSetOf<Int>()
+    private var nextId = 1
+    val botCardCount: Int get() = botHand.size
+    var playerScore = 0
+        private set
+    var botScore = 0
+        private set
+    var playerTradesLeft = 4
+        private set
+    var playerTurn = true
+        private set
+    var finished = false
+        private set
+    var status = "Твой ход."
+
+    fun newGame() {
+        for (i in board.indices) board[i] = null
+        playerHand.clear()
+        botHand.clear()
+        drawPile.clear()
+        discardPile.clear()
+        playerLockedCardIds.clear()
+        botLockedCardIds.clear()
+        nextId = 1
+        playerScore = 0
+        botScore = 0
+        playerTradesLeft = 4
+        playerTurn = true
+        finished = false
+        drawPile.addAll(makeDeck().shuffled())
+        val opening = drawCard() ?: return
+        val startSlot = opening.rank ?: Random.nextInt(13)
+        board[startSlot] = PortauPlaced(opening, -1)
+        repeat(4) {
+            drawCard()?.let(playerHand::add)
+            drawCard()?.let(botHand::add)
+        }
+        status = "Первой картой занята ячейка ${PortauCard.slotNames[startSlot]}. Твой ход."
+    }
+
+    fun hasPlayerMove(): Boolean = legalMoves(playerHand).isNotEmpty()
+
+    fun canTradePlayerCard(index: Int): Boolean {
+        val card = playerHand.getOrNull(index) ?: return false
+        return playerTurn && !finished && playerScore >= 1 && playerTradesLeft > 0 && card.id !in playerLockedCardIds && (drawPile.isNotEmpty() || discardPile.isNotEmpty())
+    }
+
+    fun tradePlayerCard(index: Int): Boolean {
+        if (!canTradePlayerCard(index)) {
+            status = when {
+                playerScore < 1 -> "Не хватает очка для обмена."
+                playerTradesLeft <= 0 -> "Лимит одиночных обменов за партию исчерпан."
+                else -> "Эту карту нельзя обменять сейчас."
+            }
+            return false
+        }
+        val replacement = drawCard()
+        if (replacement == null) {
+            status = "Колода закончилась — обмен невозможен."
+            return false
+        }
+        val oldCard = playerHand.removeAt(index)
+        discardPile.add(oldCard)
+        playerScore -= 1
+        playerHand.add(index.coerceAtMost(playerHand.size), replacement)
+        playerLockedCardIds.add(replacement.id)
+        playerTradesLeft--
+        status = "Карта заменена за 1 очко. Можно продолжать ход."
+        return true
+    }
+
+    fun tradeAllPlayerHand(): Boolean {
+        if (!playerTurn || finished || hasPlayerMove()) {
+            status = "Полную руку можно сменить только тогда, когда нет ни одного доступного хода."
+            return false
+        }
+        discardPile.addAll(playerHand)
+        playerHand.clear()
+        repeat(4) { drawCard()?.let(playerHand::add) }
+        playerLockedCardIds.clear()
+        playerTurn = false
+        status = "Рука заменена. Ты пропускаешь ход."
+        return true
+    }
+
+    fun playPlayerCard(handIndex: Int, slot: Int): Boolean {
+        if (!playerTurn || finished) return false
+        val card = playerHand.getOrNull(handIndex) ?: return false
+        val existing = board.getOrNull(slot)
+        val isJokerCapture = existing?.card?.joker == true && !card.joker && card.rank == slot
+        val isLegal = if (card.joker) existing == null else (card.rank == slot && (existing == null || existing.card.joker))
+        if (!isLegal) {
+            status = "Эта карта не подходит к выбранному слоту."
+            return false
+        }
+
+        playerHand.removeAt(handIndex)
+        playerLockedCardIds.clear()
+        if (isJokerCapture) {
+            playerHand.add(existing!!.card)
+            board[slot] = PortauPlaced(card, 0)
+            status = "Ты забрал джокер! Очки за захват не начисляются."
+        } else {
+            val earned = pointsForSlot(slot)
+            board[slot] = PortauPlaced(card, 0)
+            playerScore += earned
+            status = "Ты получил $earned очк."
+        }
+        finishOrPassToBot()
+        return true
+    }
+
+    fun playBotTurn() {
+        if (finished || playerTurn) return
+        val moves = legalMoves(botHand)
+        if (moves.isEmpty()) {
+            discardPile.addAll(botHand)
+            botHand.clear()
+            repeat(4) { drawCard()?.let(botHand::add) }
+            botLockedCardIds.clear()
+            playerTurn = true
+            playerLockedCardIds.clear()
+            status = "Сопернику нечем ходить: он сменил руку и пропустил ход. Твой ход."
+            return
+        }
+
+        val best = moves.maxByOrNull { (_, slot) ->
+            val occupied = board[slot]
+            if (occupied?.card?.joker == true) 8 else pointsForSlot(slot)
+        } ?: return
+        val card = botHand.removeAt(best.first)
+        val old = board[best.second]
+        if (old?.card?.joker == true && !card.joker) {
+            botHand.add(old.card)
+            board[best.second] = PortauPlaced(card, 1)
+            status = "Соперник забрал джокер."
+        } else {
+            val earned = pointsForSlot(best.second)
+            board[best.second] = PortauPlaced(card, 1)
+            botScore += earned
+            status = "Соперник получил $earned очк."
+        }
+        finishOrPassToPlayer()
+    }
+
+    private fun finishOrPassToBot() {
+        if (board.all { it != null }) {
+            finished = true
+            playerTurn = false
+            status = when {
+                playerScore > botScore -> "Победа! Ты выиграл со счётом $playerScore : $botScore."
+                playerScore < botScore -> "Соперник победил: $botScore : $playerScore."
+                else -> "Ничья! Счёт $playerScore : $botScore."
+            }
+        } else {
+            playerTurn = false
+            botLockedCardIds.clear()
+            status += " Ход соперника…"
+        }
+    }
+
+    private fun finishOrPassToPlayer() {
+        if (board.all { it != null }) {
+            finished = true
+            playerTurn = false
+            status = when {
+                playerScore > botScore -> "Победа! Ты выиграл со счётом $playerScore : $botScore."
+                playerScore < botScore -> "Соперник победил: $botScore : $playerScore."
+                else -> "Ничья! Счёт $playerScore : $botScore."
+            }
+        } else {
+            playerTurn = true
+            playerLockedCardIds.clear()
+            status += " Твой ход."
+        }
+    }
+
+    private fun pointsForSlot(slot: Int): Int {
+        var left = slot - 1
+        while (left >= 0 && board[left] == null) left--
+        var right = slot + 1
+        while (right < board.size && board[right] == null) right++
+        if (left < 0 || right >= board.size) return 2
+        return if (slot - left == right - slot) 7 else 4
+    }
+
+    private fun legalMoves(hand: List<PortauCard>): List<Pair<Int, Int>> {
+        val moves = mutableListOf<Pair<Int, Int>>()
+        hand.forEachIndexed { index, card ->
+            if (card.joker) {
+                for (slot in board.indices) if (board[slot] == null) moves.add(index to slot)
+            } else {
+                val slot = card.rank ?: return@forEachIndexed
+                val existing = board[slot]
+                if (existing == null || existing.card.joker) moves.add(index to slot)
+            }
+        }
+        return moves
+    }
+
+    private fun makeDeck(): List<PortauCard> {
+        val result = mutableListOf<PortauCard>()
+        for (rank in 0..12) for (suit in 0..3) result.add(PortauCard(nextId++, rank, suit))
+        repeat(4) { result.add(PortauCard(nextId++, null, null, true)) }
+        return result
+    }
+
+    private fun drawCard(): PortauCard? {
+        if (drawPile.isEmpty() && discardPile.isNotEmpty()) {
+            drawPile.addAll(discardPile.shuffled())
+            discardPile.clear()
+        }
+        return if (drawPile.isEmpty()) null else drawPile.removeAt(drawPile.lastIndex)
+    }
+}
+
+class UnoActivity : CardGameBaseActivity() {
+    private val botHandler = Handler(Looper.getMainLooper())
+    private lateinit var model: UnoModel
+    private lateinit var status: TextView
+    private lateinit var scoreLine: TextView
+    private lateinit var topCard: TextView
+    private lateinit var handRow: LinearLayout
+    private lateinit var colorRow: LinearLayout
+    private lateinit var playButton: TextView
+    private lateinit var tradeButton: TextView
+    private lateinit var drawButton: TextView
+    private lateinit var tradeAllButton: TextView
+    private lateinit var passButton: TextView
+    private lateinit var nextRoundButton: TextView
+    private var selectedCardIndex: Int? = null
+    private var pendingWildIndex: Int? = null
+    private var screenActive = true
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        model = UnoModel()
+        model.startRound(resetScores = true)
+        buildScreen()
+        render()
+    }
+
+    override fun onDestroy() {
+        screenActive = false
+        botHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun buildScreen() {
+        val root = page(
+            "UNO",
+            "Совпадай цветом или значением. Спецкарты меняют ход. Есть дополнительные обмены за очки, как в Портау."
+        )
+        status = label("Твой ход", 15f, CardGamePalette.ink, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(6))
+        }
+        root.addView(status, matchWrap())
+        scoreLine = label("Ты: 0 · Соперник: 0", 14f, CardGamePalette.muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(10))
+        }
+        root.addView(scoreLine, matchWrap())
+        topCard = label("Сброс\n—", 20f, CardGamePalette.ink, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(Color.WHITE, dp(12).toFloat())
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        root.addView(topCard, LinearLayout.LayoutParams(dp(112), dp(118)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(10)
+        })
+        root.addView(label("Твоя рука · выбери карту", 14f, CardGamePalette.ink, true).apply {
+            setPadding(0, dp(4), 0, dp(3))
+        }, matchWrap())
+        handRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(horizontalScroll(handRow), matchWrap())
+
+        colorRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        root.addView(colorRow, matchWrap())
+
+        playButton = button("Сыграть выбранную карту") { playSelectedCard() }
+        root.addView(playButton, matchWrap().apply { topMargin = dp(10) })
+        tradeButton = button("Обменять выбранную карту · −1 очко") {
+            val index = selectedCardIndex ?: return@button
+            if (model.tradePlayerCard(index)) {
+                selectedCardIndex = model.playerHand.indexOfFirst { it.id == model.lastDrawnId }.takeIf { it >= 0 }
+                pendingWildIndex = null
+                render()
+            } else {
+                status.text = model.status
+                renderControls()
+            }
+        }
+        root.addView(tradeButton, matchWrap().apply { topMargin = dp(8) })
+        drawButton = button("Взять одну карту") {
+            if (model.drawOneForPlayer()) {
+                selectedCardIndex = model.lastDrawnId?.let { id -> model.playerHand.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+                render()
+                if (!model.playerTurn) scheduleBot()
+            } else {
+                status.text = model.status
+                renderControls()
+            }
+        }
+        root.addView(drawButton, matchWrap().apply { topMargin = dp(8) })
+        passButton = button("Передать ход") {
+            if (model.passAfterDraw()) {
+                selectedCardIndex = null
+                render()
+                scheduleBot()
+            }
+        }
+        root.addView(passButton, matchWrap().apply { topMargin = dp(8) })
+        tradeAllButton = button("Сменить всю руку и пропустить ход") {
+            if (model.tradeAllPlayerHand()) {
+                selectedCardIndex = null
+                pendingWildIndex = null
+                render()
+                scheduleBot()
+            } else {
+                status.text = model.status
+                renderControls()
+            }
+        }
+        root.addView(tradeAllButton, matchWrap().apply { topMargin = dp(8) })
+        nextRoundButton = button("Следующий раунд") {
+            botHandler.removeCallbacksAndMessages(null)
+            if (model.startNextRound()) {
+                selectedCardIndex = null
+                pendingWildIndex = null
+                render()
+            } else {
+                status.text = model.status
+                renderControls()
+            }
+        }
+        root.addView(nextRoundButton, matchWrap().apply { topMargin = dp(8) })
+        root.addView(button("Новый матч · сбросить очки") {
+            botHandler.removeCallbacksAndMessages(null)
+            model.startRound(resetScores = true)
+            selectedCardIndex = null
+            pendingWildIndex = null
+            render()
+        }, matchWrap().apply { topMargin = dp(8) })
+        root.addView(label(
+            "Вариант правил: если не можешь сыграть — возьми одну карту или смени всю руку из 7 карт и пропусти ход. Одиночный обмен стоит 1 очко, не завершает ход; новую карту нельзя обменять повторно в этом же ходу. Очки за раунд начисляются победителю по картам, оставшимся у соперника.",
+            12f, CardGamePalette.muted
+        ).apply { setPadding(dp(2), dp(12), dp(2), dp(4)) }, matchWrap())
+        show(root)
+    }
+
+    private fun playSelectedCard() {
+        val index = selectedCardIndex ?: return
+        val card = model.playerHand.getOrNull(index) ?: return
+        if (!model.isPlayable(card)) {
+            model.status = "Эта карта не подходит по цвету или значению."
+            status.text = model.status
+            return
+        }
+        if (card.color == null) {
+            pendingWildIndex = index
+            renderColors()
+            status.text = "Выбери цвет для джокера."
+            return
+        }
+        if (model.playPlayerCard(index, null)) {
+            selectedCardIndex = null
+            pendingWildIndex = null
+            render()
+            scheduleBot()
+        } else {
+            status.text = model.status
+        }
+    }
+
+    private fun render() {
+        status.text = model.status
+        scoreLine.text = "Ты: ${model.playerPoints} · Соперник: ${model.botPoints} (${model.botCardCount} карт) · Обмены: ${model.playerTradesLeft}/4"
+        val top = model.topCard
+        topCard.text = if (top == null) "Сброс" else top.displayName(model.currentColor)
+        topCard.setTextColor(colorFor(model.currentColor))
+        topCard.background = rounded(Color.WHITE, dp(12).toFloat())
+        handRow.removeAllViews()
+        model.playerHand.forEachIndexed { index, card ->
+            val chosen = selectedCardIndex == index
+            val background = if (chosen) CardGamePalette.accent else (card.color?.let(::backgroundForColor) ?: Color.WHITE)
+            val foreground = if (chosen) Color.WHITE else if (card.color == null || card.color == 2) CardGamePalette.ink else Color.WHITE
+            handRow.addView(playingCard(card.shortLabel(), background, foreground, 68, 96, 13f) {
+                selectedCardIndex = if (selectedCardIndex == index) null else index
+                pendingWildIndex = null
+                model.status = if (selectedCardIndex == null) "Твой ход." else "Выбрана ${card.shortLabel()}${if (model.isPlayable(card)) " · можно сыграть" else " · пока нельзя сыграть"}."
+                render()
+            })
+        }
+        renderColors()
+        renderControls()
+    }
+
+    private fun renderColors() {
+        colorRow.removeAllViews()
+        val index = pendingWildIndex
+        if (index == null || model.playerHand.getOrNull(index)?.color != null) {
+            colorRow.visibility = View.GONE
+            return
+        }
+        colorRow.visibility = View.VISIBLE
+        val names = listOf("Красный", "Синий", "Жёлтый", "Зелёный")
+        for (color in 0..3) {
+            val colorButton = TextView(this).apply {
+                text = names[color]
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+                background = rounded(backgroundForColor(color), dp(8).toFloat())
+                isClickable = true
+                setOnClickListener {
+                    val selected = pendingWildIndex ?: return@setOnClickListener
+                    if (model.playPlayerCard(selected, color)) {
+                        selectedCardIndex = null
+                        pendingWildIndex = null
+                        render()
+                        scheduleBot()
+                    } else {
+                        status.text = model.status
+                    }
+                }
+            }
+            colorRow.addView(colorButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+                leftMargin = dp(3)
+                rightMargin = dp(3)
+                topMargin = dp(6)
+            })
+        }
+    }
+
+    private fun renderControls() {
+        val index = selectedCardIndex
+        val card = index?.let { model.playerHand.getOrNull(it) }
+        val canPlay = card != null && model.isPlayable(card) && model.playerTurn && !model.roundFinished
+        playButton.isEnabled = canPlay
+        playButton.alpha = if (canPlay) 1f else 0.48f
+        tradeButton.isEnabled = index != null && model.canTradePlayerCard(index)
+        tradeButton.alpha = if (tradeButton.isEnabled) 1f else 0.48f
+        drawButton.visibility = if (model.playerTurn && !model.roundFinished && !model.hasDrawnThisTurn && !model.hasPlayerMove()) View.VISIBLE else View.GONE
+        drawButton.isEnabled = model.playerTurn && !model.roundFinished && !model.hasDrawnThisTurn && !model.hasPlayerMove()
+        passButton.visibility = if (model.playerTurn && !model.roundFinished && model.hasDrawnThisTurn) View.VISIBLE else View.GONE
+        tradeAllButton.visibility = if (model.playerTurn && !model.roundFinished && !model.hasPlayerMove()) View.VISIBLE else View.GONE
+        val nextRoundButtonEnabled = model.roundFinished && !model.matchFinished
+        nextRoundButton.isEnabled = nextRoundButtonEnabled
+        nextRoundButton.alpha = if (nextRoundButtonEnabled) 1f else 0.48f
+        nextRoundButton.text = if (model.matchFinished) "Матч завершён" else "Следующий раунд"
+        if (!model.playerTurn || model.roundFinished) {
+            playButton.isEnabled = false
+            tradeButton.isEnabled = false
+            drawButton.visibility = View.GONE
+            passButton.visibility = View.GONE
+            tradeAllButton.visibility = View.GONE
+        }
+    }
+
+    private fun backgroundForColor(color: Int): Int = when (color) {
+        0 -> Color.rgb(193, 57, 62)
+        1 -> Color.rgb(45, 98, 177)
+        2 -> Color.rgb(218, 174, 45)
+        else -> Color.rgb(46, 139, 86)
+    }
+
+    private fun colorFor(color: Int): Int = when (color) {
+        0 -> CardGamePalette.red
+        1 -> Color.rgb(45, 98, 177)
+        2 -> Color.rgb(170, 127, 13)
+        else -> Color.rgb(46, 139, 86)
+    }
+
+    private fun scheduleBot() {
+        if (model.roundFinished || model.playerTurn) return
+        botHandler.removeCallbacksAndMessages(null)
+        botHandler.postDelayed({
+            if (!screenActive || isFinishing || model.roundFinished || model.playerTurn) return@postDelayed
+            model.playBotTurn()
+            selectedCardIndex = null
+            pendingWildIndex = null
+            render()
+            if (!model.playerTurn && !model.roundFinished) scheduleBot()
+        }, 600L)
+    }
+}
+
+private data class UnoCard(val id: Int, val color: Int?, val value: String) {
+    fun shortLabel(): String = when (value) {
+        "WILD" -> "ДЖОКЕР"
+        "WILD4" -> "+4\nДЖОКЕР"
+        "SKIP" -> "СТОП"
+        "REVERSE" -> "РЕВЕРС"
+        "DRAW2" -> "+2"
+        else -> "$value\n${colorSymbols[color ?: 0]}"
+    }
+
+    fun displayName(currentColor: Int): String = when (value) {
+        "WILD" -> "ДЖОКЕР\n${colorNames[currentColor]}"
+        "WILD4" -> "+4\n${colorNames[currentColor]}"
+        "SKIP" -> "СТОП\n${colorNames[color ?: currentColor]}"
+        "REVERSE" -> "РЕВЕРС\n${colorNames[color ?: currentColor]}"
+        "DRAW2" -> "+2\n${colorNames[color ?: currentColor]}"
+        else -> "$value\n${colorNames[color ?: currentColor]}"
+    }
+
+    fun points(): Int = when (value) {
+        "SKIP", "REVERSE", "DRAW2" -> 20
+        "WILD", "WILD4" -> 50
+        else -> value.toIntOrNull() ?: 0
+    }
+
+    companion object {
+        val colorNames = listOf("Красный", "Синий", "Жёлтый", "Зелёный")
+        val colorSymbols = listOf("●", "●", "●", "●")
+    }
+}
+
+private class UnoModel {
+    val playerHand = mutableListOf<UnoCard>()
+    private val botHand = mutableListOf<UnoCard>()
+    private val drawPile = mutableListOf<UnoCard>()
+    private val discardPile = mutableListOf<UnoCard>()
+    private val playerLockedIds = mutableSetOf<Int>()
+    private var nextId = 1
+    val botCardCount: Int get() = botHand.size
+    var playerPoints = 0
+        private set
+    var botPoints = 0
+        private set
+    var playerTradesLeft = 4
+        private set
+    var playerTurn = true
+        private set
+    var roundFinished = false
+        private set
+    var matchFinished = false
+        private set
+    var hasDrawnThisTurn = false
+        private set
+    var lastDrawnId: Int? = null
+        private set
+    var currentColor = 0
+        private set
+    var status = "Твой ход."
+    val topCard: UnoCard? get() = discardPile.lastOrNull()
+
+    fun startRound(resetScores: Boolean = false): Boolean {
+        if (resetScores) {
+            playerPoints = 0
+            botPoints = 0
+            playerTradesLeft = 4
+            matchFinished = false
+        } else if (matchFinished) {
+            status = "Матч уже завершён. Начни новый матч."
+            return false
+        }
+        playerHand.clear()
+        botHand.clear()
+        drawPile.clear()
+        discardPile.clear()
+        playerLockedIds.clear()
+        nextId = 1
+        playerTurn = true
+        roundFinished = false
+        hasDrawnThisTurn = false
+        lastDrawnId = null
+        drawPile.addAll(makeDeck().shuffled())
+        repeat(7) {
+            drawCard()?.let(playerHand::add)
+            drawCard()?.let(botHand::add)
+        }
+        val starterIndex = drawPile.indexOfFirst { it.color != null && it.value.toIntOrNull() != null }
+        if (starterIndex >= 0) {
+            val starter = drawPile.removeAt(starterIndex)
+            discardPile.add(starter)
+            currentColor = starter.color ?: 0
+        } else return false
+        status = "Новый раунд. Твой ход."
+        return true
+    }
+
+    fun startNextRound(): Boolean {
+        if (!roundFinished || matchFinished) {
+            status = "Сначала заверши текущий раунд."
+            return false
+        }
+        return startRound(resetScores = false)
+    }
+
+    fun isPlayable(card: UnoCard): Boolean {
+        val hand = if (playerHand.any { it.id == card.id }) playerHand else botHand
+        if (card.value == "WILD4" && hand.any { it.id != card.id && it.color == currentColor }) return false
+        val top = topCard ?: return true
+        return card.color == null || card.color == currentColor || card.value == top.value
+    }
+
+    fun hasPlayerMove(): Boolean = playerHand.any(::isPlayable)
+
+    fun canTradePlayerCard(index: Int): Boolean {
+        val card = playerHand.getOrNull(index) ?: return false
+        return playerTurn && !roundFinished && playerPoints >= 1 && playerTradesLeft > 0 && card.id !in playerLockedIds && (drawPile.isNotEmpty() || discardPile.size > 1)
+    }
+
+    fun tradePlayerCard(index: Int): Boolean {
+        if (!canTradePlayerCard(index)) {
+            status = when {
+                playerPoints < 1 -> "Не хватает очка для обмена. Очки начисляются за выигранные раунды."
+                playerTradesLeft == 0 -> "Лимит обменов исчерпан в этом раунде."
+                else -> "Эту карту нельзя обменять сейчас."
+            }
+            return false
+        }
+        val replacement = drawCard()
+        if (replacement == null) {
+            status = "Колода закончилась — обмен невозможен."
+            return false
+        }
+        val old = playerHand.removeAt(index)
+        discardPile.add(old)
+        playerPoints--
+        playerHand.add(index.coerceAtMost(playerHand.size), replacement)
+        playerLockedIds.add(replacement.id)
+        playerTradesLeft--
+        lastDrawnId = replacement.id
+        status = "Карта обменена за 1 очко. Ход продолжается."
+        return true
+    }
+
+    fun drawOneForPlayer(): Boolean {
+        if (!playerTurn || roundFinished || hasDrawnThisTurn || hasPlayerMove()) {
+            status = "Сейчас нельзя взять карту."
+            return false
+        }
+        val card = drawCard() ?: run {
+            status = "Колода закончилась."
+            return false
+        }
+        playerHand.add(card)
+        lastDrawnId = card.id
+        hasDrawnThisTurn = true
+        playerLockedIds.add(card.id)
+        if (isPlayable(card)) {
+            status = "Новая карта подходит — можно сыграть её или передать ход."
+        } else {
+            playerTurn = false
+            status = "Новая карта не подходит. Ход соперника…"
+        }
+        return true
+    }
+
+    fun passAfterDraw(): Boolean {
+        if (!playerTurn || !hasDrawnThisTurn || roundFinished) return false
+        playerTurn = false
+        playerLockedIds.clear()
+        status = "Ты передал ход. Ход соперника…"
+        return true
+    }
+
+    fun tradeAllPlayerHand(): Boolean {
+        if (!playerTurn || roundFinished || hasPlayerMove()) {
+            status = "Полную руку можно сменить только без доступного хода."
+            return false
+        }
+        discardPile.addAll(playerHand)
+        playerHand.clear()
+        repeat(7) { drawCard()?.let(playerHand::add) }
+        playerLockedIds.clear()
+        hasDrawnThisTurn = false
+        lastDrawnId = null
+        playerTurn = false
+        status = "Вся рука заменена. Ты пропускаешь ход."
+        return true
+    }
+
+    fun playPlayerCard(index: Int, chosenColor: Int?): Boolean {
+        if (!playerTurn || roundFinished) return false
+        val card = playerHand.getOrNull(index) ?: return false
+        if (!isPlayable(card)) {
+            status = "Эта карта не подходит по цвету или значению."
+            return false
+        }
+        if (card.color == null && chosenColor !in 0..3) {
+            status = "Выбери цвет для джокера."
+            return false
+        }
+        playerHand.removeAt(index)
+        discardPile.add(card)
+        currentColor = card.color ?: chosenColor ?: 0
+        playerLockedIds.clear()
+        hasDrawnThisTurn = false
+        lastDrawnId = null
+        if (playerHand.isEmpty()) {
+            finishRound(playerWon = true)
+            return true
+        }
+        val unoNotice = if (playerHand.size == 1) "UNO! Осталась одна карта. " else ""
+        when (card.value) {
+            "DRAW2" -> {
+                repeat(2) { drawCard()?.let(botHand::add) }
+                playerTurn = true
+                status = "${unoNotice}Соперник взял 2 карты. Ты ходишь снова."
+            }
+            "WILD4" -> {
+                repeat(4) { drawCard()?.let(botHand::add) }
+                playerTurn = true
+                status = "${unoNotice}Соперник взял 4 карты. Ты ходишь снова."
+            }
+            "SKIP", "REVERSE" -> {
+                playerTurn = true
+                status = "${unoNotice}Ход соперника пропущен. Ты ходишь снова."
+            }
+            else -> {
+                playerTurn = false
+                status = "${unoNotice}Ход соперника…"
+            }
+        }
+        return true
+    }
+
+    fun playBotTurn() {
+        if (playerTurn || roundFinished) return
+        var index = bestBotCardIndex()
+        if (index < 0) {
+            val drawn = drawCard()
+            if (drawn == null) {
+                playerTurn = true
+                status = "Соперник не смог взять карту. Твой ход."
+                return
+            }
+            botHand.add(drawn)
+            index = if (isPlayable(drawn)) botHand.lastIndex else -1
+        }
+        if (index < 0) {
+            playerTurn = true
+            status = "Соперник взял карту и пропустил ход. Твой ход."
+            return
+        }
+        val card = botHand.removeAt(index)
+        discardPile.add(card)
+        if (card.color == null) currentColor = chooseBotColor() else currentColor = card.color
+        if (botHand.isEmpty()) {
+            finishRound(playerWon = false)
+            return
+        }
+        val botUnoNotice = if (botHand.size == 1) "Соперник объявил UNO! " else ""
+        when (card.value) {
+            "DRAW2" -> {
+                repeat(2) { drawCard()?.let(playerHand::add) }
+                playerTurn = false
+                status = "${botUnoNotice}Соперник сыграл +2. Ты берёшь две карты."
+            }
+            "WILD4" -> {
+                repeat(4) { drawCard()?.let(playerHand::add) }
+                playerTurn = false
+                status = "${botUnoNotice}Соперник сыграл +4. Ты берёшь четыре карты."
+            }
+            "SKIP", "REVERSE" -> {
+                playerTurn = false
+                status = "${botUnoNotice}Соперник пропустил твой ход. Он ходит снова."
+            }
+            else -> {
+                playerTurn = true
+                playerLockedIds.clear()
+                hasDrawnThisTurn = false
+                lastDrawnId = null
+                status = "${botUnoNotice}Твой ход."
+            }
+        }
+    }
+
+    private fun finishRound(playerWon: Boolean) {
+        roundFinished = true
+        playerTurn = false
+        playerLockedIds.clear()
+        val points = if (playerWon) botHand.sumOf { it.points() } else playerHand.sumOf { it.points() }
+        if (playerWon) playerPoints += points else botPoints += points
+        matchFinished = playerPoints >= 500 || botPoints >= 500
+        status = when {
+            playerWon && matchFinished && playerPoints > botPoints -> "Ты выиграл матч! +$points очков за раунд. Итог ${playerPoints} : ${botPoints}."
+            !playerWon && matchFinished && botPoints > playerPoints -> "Соперник выиграл матч. +$points очков за раунд. Итог ${botPoints} : ${playerPoints}."
+            playerWon -> "Ты выиграл раунд! +$points очков. Счёт ${playerPoints} : ${botPoints}."
+            else -> "Соперник выиграл раунд. +$points очков. Счёт ${botPoints} : ${playerPoints}."
+        }
+    }
+
+    private fun bestBotCardIndex(): Int {
+        val valid = botHand.indices.filter { isPlayable(botHand[it]) }
+        if (valid.isEmpty()) return -1
+        return valid.maxByOrNull { index ->
+            when (botHand[index].value) {
+                "WILD4" -> 8
+                "DRAW2" -> 7
+                "SKIP", "REVERSE" -> 6
+                "WILD" -> 5
+                else -> 1
+            }
+        } ?: -1
+    }
+
+    private fun chooseBotColor(): Int {
+        val counts = IntArray(4)
+        for (card in botHand) card.color?.let { counts[it]++ }
+        return counts.indices.maxByOrNull { counts[it] } ?: Random.nextInt(4)
+    }
+
+    private fun makeDeck(): List<UnoCard> {
+        val deck = mutableListOf<UnoCard>()
+        for (color in 0..3) {
+            deck.add(UnoCard(nextId++, color, "0"))
+            for (value in 1..9) repeat(2) { deck.add(UnoCard(nextId++, color, value.toString())) }
+            for (value in listOf("SKIP", "REVERSE", "DRAW2")) repeat(2) { deck.add(UnoCard(nextId++, color, value)) }
+        }
+        repeat(4) { deck.add(UnoCard(nextId++, null, "WILD")) }
+        repeat(4) { deck.add(UnoCard(nextId++, null, "WILD4")) }
+        return deck
+    }
+
+    private fun drawCard(): UnoCard? {
+        if (drawPile.isEmpty() && discardPile.size > 1) {
+            val top = discardPile.removeAt(discardPile.lastIndex)
+            drawPile.addAll(discardPile.shuffled())
+            discardPile.clear()
+            discardPile.add(top)
+        }
+        return if (drawPile.isEmpty()) null else drawPile.removeAt(drawPile.lastIndex)
+    }
+}

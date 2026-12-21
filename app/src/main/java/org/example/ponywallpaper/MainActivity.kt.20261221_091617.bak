@@ -1,0 +1,88 @@
+package org.example.ponywallpaper
+
+import android.app.Activity
+import android.app.WallpaperManager
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+
+/** Entry point that opens Android's own live-wallpaper preview. */
+class MainActivity : Activity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            setBackgroundColor(Color.rgb(245, 248, 250))
+        }
+
+        val title = TextView(this).apply {
+            text = "Pony Wallpaper"
+            textSize = 26f
+            setTextColor(Color.rgb(35, 54, 68))
+            gravity = Gravity.CENTER
+        }
+
+        val description = TextView(this).apply {
+            text = "Панорама Табуна и GIF-персонажи.\n\nОткрой системный предпросмотр, чтобы установить живые обои."
+            textSize = 16f
+            setTextColor(Color.rgb(75, 91, 103))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(24))
+        }
+
+        val previewButton = Button(this).apply {
+            text = "Открыть предпросмотр обоев"
+            setOnClickListener { openWallpaperPreview() }
+        }
+
+        root.addView(title, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(description, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(previewButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
+        setContentView(root)
+    }
+
+    private fun openWallpaperPreview() {
+        val serviceComponent = ComponentName(this, PonyWallpaperService::class.java)
+        val previewIntent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+            putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, serviceComponent)
+        }
+
+        try {
+            startActivity(previewIntent)
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(
+                    this,
+                    "Системный предпросмотр живых обоев недоступен на этой прошивке.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+}

@@ -1,0 +1,843 @@
+package org.example.ponywallpaper
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Movie
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.service.wallpaper.WallpaperService
+import android.util.Log
+import android.view.SurfaceHolder
+import kotlin.math.floor
+import kotlin.math.PI
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+/**
+ * Pony Wallpaper 0.3.0 - responsive scene layout.
+ *
+ * Responsive update:
+ * - Recalculates the complete scene from the actual wallpaper surface size and density.
+ * - Supports portrait, landscape, different aspect ratios and different screen densities.
+ * - Preserves the active pony set and GIF time offsets when the surface is resized/rotated.
+ * - Adapts the background art height and pony spacing to the available dp dimensions.
+ * - Handles launcher page offsets as a subtle parallax input.
+ *
+ * Inherited rendering features:
+ * - GIF frames are first rendered at their native dimensions into ARGB bitmaps,
+ *   then enlarged with integer nearest-neighbour scaling. This avoids filtering
+ *   and fractional scaling of the original pixel grid.
+ * - Frame scheduling uses absolute uptime deadlines. Render time is subtracted
+ *   from the frame interval instead of being added after every frame.
+ * - Ponies are reselected when the wallpaper becomes visible again and on
+ *   ACTION_USER_PRESENT (screen unlock), with a short debounce to avoid a
+ *   duplicate reroll when both events arrive together.
+ * - The selected set is guaranteed to differ by at least one character whenever
+ *   the collection contains more characters than currently fit on screen.
+ * - Background scrolling is 54 dp/s and now moves in the opposite direction.
+ * - Reverses the horizontal direction of the panorama and all snowdrift layers.
+ * - Removes the temporary diagnostic overlay from the wallpaper surface.
+ */
+class PonyWallpaperService : WallpaperService() {
+
+    override fun onCreateEngine(): Engine = PonyEngine()
+
+    private data class PonySprite(
+        val fileName: String,
+        val movie: Movie,
+        val durationMs: Int,
+        val bottomTransparentPixels: Int,
+        val frameBitmap: Bitmap,
+        val frameCanvas: Canvas
+    )
+
+    private data class PonySlot(
+        val sprite: PonySprite,
+        val centerX: Float,
+        val integerScale: Int,
+        val phaseOffsetMs: Long
+    )
+
+    /** Geometry and sizing derived from the current wallpaper surface, never a device model. */
+    private data class ResponsiveSceneLayout(
+        val widthPx: Float,
+        val heightPx: Float,
+        val density: Float,
+        val widthDp: Float,
+        val heightDp: Float,
+        val aspectRatio: Float,
+        val isLandscape: Boolean,
+        val groundY: Float,
+        val backgroundArtHeightPx: Float,
+        val ponyHeightPx: Float,
+        val ponySlotWidthPx: Float,
+        val horizontalMarginPx: Float
+    )
+
+    private inner class PonyEngine : Engine() {
+        private val handler = Handler(Looper.getMainLooper())
+        private var wallpaperVisible = false
+        private var surfaceReady = false
+        private var frameLoopRunning = false
+        private var nextFrameDeadlineUptimeMs = 0L
+        // This timestamp is deliberately not reset on a size/orientation change.
+        private val animationStartTime = SystemClock.elapsedRealtime()
+        private var sceneLayout: ResponsiveSceneLayout? = null
+        private var launcherOffsetX = 0.5f
+        private var launcherOffsetEnabled = false
+        private var desiredWallpaperWidth = 0
+        private var desiredWallpaperHeight = 0
+
+        private var backgroundBitmap: Bitmap? = null
+        private var backgroundVisibleBottomPx = 0
+        private var ponySprites: List<PonySprite> = emptyList()
+        private var ponySlots: List<PonySlot> = emptyList()
+        // Retain the full current selection pool across orientation changes. A narrower
+        // surface hides extra ponies but does not forget them; widening restores them.
+        private var ponySelection: List<PonySprite> = emptyList()
+        private val ponyPhaseOffsets = mutableMapOf<String, Long>()
+        private var skyGradient: LinearGradient? = null
+        private var skyGradientHeight = 0f
+        private var skyGradientEndY = 0f
+
+        private var lastRerollTimeMs = 0L
+        private var userPresentReceiverRegistered = false
+
+        // The vector-derived background is intentionally filtered for smoothness.
+        private val backgroundPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+            isAntiAlias = true
+        }
+        private val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // Snow below the panorama is drawn as procedural vector paths. These are
+        // deliberately smooth vector shapes, while the pony sprites remain pixel-sharp.
+        private val snowBasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(229, 241, 248)
+            style = Paint.Style.FILL
+        }
+        private val snowFarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(243, 249, 252)
+            style = Paint.Style.FILL
+        }
+        private val snowMiddlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(229, 240, 247)
+            style = Paint.Style.FILL
+        }
+        private val snowFrontPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(211, 229, 240)
+            style = Paint.Style.FILL
+        }
+        private val snowFarHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(190, 255, 255, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val snowMiddleHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(145, 255, 255, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = 1.0f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val snowFrontHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(105, 255, 255, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = 0.8f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val snowFillPath = Path()
+        private val snowCrestPath = Path()
+
+        // Used only to rasterize each Movie frame at native size. No scaling occurs
+        // on this canvas, so the source pixels are not interpolated here.
+        private val nativeGifPaint = Paint().apply {
+            isAntiAlias = false
+            isFilterBitmap = false
+            isDither = false
+        }
+
+        // Used when the native-size frame bitmap is enlarged to the wallpaper.
+        // FILTER_BITMAP_FLAG is deliberately absent: Android uses nearest sampling.
+        private val pixelArtPaint = Paint().apply {
+            isAntiAlias = false
+            isFilterBitmap = false
+            isDither = false
+        }
+
+        private val userPresentReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != Intent.ACTION_USER_PRESENT) return
+                handler.post {
+                    if (surfaceReady && sceneLayout != null) {
+                        rerollPonies()
+                        drawFrame()
+                    }
+                }
+            }
+        }
+
+        private val frameTask = object : Runnable {
+            override fun run() {
+                if (!shouldRender()) {
+                    frameLoopRunning = false
+                    nextFrameDeadlineUptimeMs = 0L
+                    return
+                }
+
+                val frameStartedAt = SystemClock.uptimeMillis()
+                try {
+                    drawFrame()
+                } catch (error: RuntimeException) {
+                    Log.e(TAG, "Frame rendering failed", error)
+                } finally {
+                    if (shouldRender()) {
+                        // Advance an absolute schedule. Unlike postDelayed(16) after
+                        // drawing, this does not add render time to every interval.
+                        if (nextFrameDeadlineUptimeMs == 0L) {
+                            nextFrameDeadlineUptimeMs = frameStartedAt
+                        }
+                        nextFrameDeadlineUptimeMs += FRAME_INTERVAL_MS
+                        val now = SystemClock.uptimeMillis()
+                        if (nextFrameDeadlineUptimeMs <= now) {
+                            val missed = ((now - nextFrameDeadlineUptimeMs) / FRAME_INTERVAL_MS) + 1L
+                            nextFrameDeadlineUptimeMs += missed * FRAME_INTERVAL_MS
+                        }
+                        handler.postAtTime(this, nextFrameDeadlineUptimeMs)
+                    } else {
+                        frameLoopRunning = false
+                        nextFrameDeadlineUptimeMs = 0L
+                    }
+                }
+            }
+        }
+
+        init {
+            setTouchEventsEnabled(false)
+            loadAssets()
+            registerUserPresentReceiver()
+        }
+
+        private fun registerUserPresentReceiver() {
+            try {
+                val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    this@PonyWallpaperService.registerReceiver(
+                        userPresentReceiver,
+                        filter,
+                        Context.RECEIVER_NOT_EXPORTED
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    this@PonyWallpaperService.registerReceiver(userPresentReceiver, filter)
+                }
+                userPresentReceiverRegistered = true
+            } catch (error: RuntimeException) {
+                // Visibility callbacks still provide a second way to reroll.
+                Log.w(TAG, "Could not register unlock receiver", error)
+            }
+        }
+
+        private fun loadAssets() {
+            backgroundBitmap = loadBackground()
+            backgroundVisibleBottomPx = backgroundBitmap?.let(::findVisibleBottom) ?: 0
+
+            val names = assets.list("ponies")
+                .orEmpty()
+                .filter { it.endsWith(".gif", ignoreCase = true) }
+                .sortedBy { ponySortNumber(it) }
+
+            ponySprites = names.mapNotNull { name ->
+                var frameBitmap: Bitmap? = null
+                try {
+                    val movie = assets.open("ponies/$name").use { stream ->
+                        Movie.decodeStream(stream)
+                    } ?: return@mapNotNull null
+
+                    val movieWidth = movie.width().coerceAtLeast(1)
+                    val movieHeight = movie.height().coerceAtLeast(1)
+                    frameBitmap = Bitmap.createBitmap(
+                        movieWidth,
+                        movieHeight,
+                        Bitmap.Config.ARGB_8888
+                    ).apply {
+                        density = Bitmap.DENSITY_NONE
+                    }
+                    val frameCanvas = Canvas(frameBitmap)
+                    val duration = movie.duration().coerceAtLeast(1)
+
+                    // pony9.gif contains 3 transparent source pixels under its visible feet.
+                    val bottomTransparent = if (name.equals("pony9.gif", true)) 3 else 0
+                    PonySprite(
+                        fileName = name,
+                        movie = movie,
+                        durationMs = duration,
+                        bottomTransparentPixels = bottomTransparent,
+                        frameBitmap = frameBitmap,
+                        frameCanvas = frameCanvas
+                    )
+                } catch (error: Exception) {
+                    frameBitmap?.recycle()
+                    Log.e(TAG, "Could not decode $name", error)
+                    null
+                }
+            }
+            Log.i(
+                TAG,
+                "Assets loaded: bg=${backgroundBitmap?.width}x${backgroundBitmap?.height}, gifs=${ponySprites.size}"
+            )
+        }
+
+        private fun loadBackground(): Bitmap? {
+            val candidates = listOf(
+                "backgrounds/tabun_header_bg.png",
+                "backgrounds/tabun_header_bg_1920x512.png"
+            )
+            for (path in candidates) {
+                try {
+                    val options = BitmapFactory.Options().apply { inScaled = false }
+                    val bitmap = assets.open(path).use { BitmapFactory.decodeStream(it, null, options) }
+                    if (bitmap != null) {
+                        Log.i(TAG, "Loaded background: $path (${bitmap.width}x${bitmap.height})")
+                        return bitmap
+                    }
+                } catch (error: Exception) {
+                    Log.w(TAG, "Background candidate not found: $path", error)
+                }
+            }
+            Log.e(TAG, "No background asset found")
+            return null
+        }
+
+        private fun findVisibleBottom(bitmap: Bitmap): Int {
+            val width = bitmap.width
+            val height = bitmap.height
+            if (width <= 0 || height <= 0 || !bitmap.hasAlpha()) return height
+            val pixels = IntArray(width * height)
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            for (y in height - 1 downTo 0) {
+                val rowStart = y * width
+                for (x in 0 until width) {
+                    if (Color.alpha(pixels[rowStart + x]) > 8) return y + 1
+                }
+            }
+            return height
+        }
+
+        private fun ponySortNumber(name: String): Int {
+            val digits = Regex("""pony(\d*)\.gif""", RegexOption.IGNORE_CASE)
+                .matchEntire(name)?.groupValues?.getOrNull(1).orEmpty()
+            return digits.toIntOrNull() ?: if (name.equals("pony.gif", true)) 1 else Int.MAX_VALUE
+        }
+
+        private fun shouldRender(): Boolean = surfaceReady && (wallpaperVisible || isPreview)
+
+        override fun onVisibilityChanged(visible: Boolean) {
+            super.onVisibilityChanged(visible)
+            val becameVisible = visible && !wallpaperVisible
+            wallpaperVisible = visible
+            if (becameVisible && sceneLayout != null) {
+                rerollPonies()
+            }
+            updateFrameLoop()
+            Log.i(TAG, "Visibility changed: visible=$visible preview=$isPreview surface=$surfaceReady")
+        }
+
+        override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            super.onSurfaceChanged(holder, format, width, height)
+            surfaceReady = width > 0 && height > 0
+            if (surfaceReady) {
+                val newLayout = calculateSceneLayout(width.toFloat(), height.toFloat())
+                if (newLayout != null) {
+                    sceneLayout = newLayout
+                    // Reflow positions and sizes but keep the same ponies and their GIF phases.
+                    rebuildPonySlots(newLayout, forceDifferentSelection = false)
+                    ensureSkyGradient(newLayout)
+                    Log.i(
+                        TAG,
+                        "Responsive layout: ${width}x$height px, " +
+                            "${newLayout.widthDp.toInt()}x${newLayout.heightDp.toInt()} dp, " +
+                            "aspect=${"%.2f".format(newLayout.aspectRatio)}, " +
+                            "landscape=${newLayout.isLandscape}, ponies=${ponySlots.size}"
+                    )
+                    drawFrame()
+                }
+            }
+            updateFrameLoop()
+            Log.i(TAG, "Surface changed: ${width}x$height visible=$wallpaperVisible preview=$isPreview")
+        }
+
+        override fun onDesiredSizeChanged(desiredWidth: Int, desiredHeight: Int) {
+            super.onDesiredSizeChanged(desiredWidth, desiredHeight)
+            desiredWallpaperWidth = desiredWidth.coerceAtLeast(0)
+            desiredWallpaperHeight = desiredHeight.coerceAtLeast(0)
+            // Desired dimensions describe the launcher's virtual wallpaper canvas. The actual
+            // Surface dimensions remain authoritative for drawing and may differ by launcher.
+            Log.i(TAG, "Desired wallpaper size changed: ${desiredWallpaperWidth}x${desiredWallpaperHeight}")
+        }
+
+        override fun onOffsetsChanged(
+            xOffset: Float,
+            yOffset: Float,
+            xOffsetStep: Float,
+            yOffsetStep: Float,
+            xPixelOffset: Int,
+            yPixelOffset: Int
+        ) {
+            super.onOffsetsChanged(xOffset, yOffset, xOffsetStep, yOffsetStep, xPixelOffset, yPixelOffset)
+            launcherOffsetX = xOffset.coerceIn(0f, 1f)
+            launcherOffsetEnabled = xOffsetStep > 0f || xPixelOffset != 0
+            if (surfaceReady) drawFrame()
+        }
+
+        override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) {
+            super.onSurfaceRedrawNeeded(holder)
+            drawFrame()
+        }
+
+        override fun onSurfaceDestroyed(holder: SurfaceHolder) {
+            surfaceReady = false
+            stopFrameLoop()
+            super.onSurfaceDestroyed(holder)
+        }
+
+        override fun onDestroy() {
+            stopFrameLoop()
+            if (userPresentReceiverRegistered) {
+                try {
+                    this@PonyWallpaperService.unregisterReceiver(userPresentReceiver)
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "Could not unregister unlock receiver", error)
+                }
+                userPresentReceiverRegistered = false
+            }
+            backgroundBitmap?.recycle()
+            backgroundBitmap = null
+            ponySprites.forEach { sprite ->
+                if (!sprite.frameBitmap.isRecycled) sprite.frameBitmap.recycle()
+            }
+            ponySprites = emptyList()
+            ponySlots = emptyList()
+            ponySelection = emptyList()
+            ponyPhaseOffsets.clear()
+            super.onDestroy()
+        }
+
+        private fun updateFrameLoop() {
+            if (shouldRender()) {
+                if (!frameLoopRunning) {
+                    frameLoopRunning = true
+                    nextFrameDeadlineUptimeMs = SystemClock.uptimeMillis()
+                    handler.removeCallbacks(frameTask)
+                    handler.post(frameTask)
+                }
+            } else {
+                stopFrameLoop()
+            }
+        }
+
+        private fun stopFrameLoop() {
+            frameLoopRunning = false
+            nextFrameDeadlineUptimeMs = 0L
+            handler.removeCallbacks(frameTask)
+        }
+
+        private fun calculateSceneLayout(widthPx: Float, heightPx: Float): ResponsiveSceneLayout? {
+            if (widthPx <= 0f || heightPx <= 0f) return null
+
+            val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+            val widthDp = widthPx / density
+            val heightDp = heightPx / density
+            val shortSideDp = minOf(widthDp, heightDp)
+            val aspectRatio = widthDp / heightDp
+            val isLandscape = aspectRatio >= LANDSCAPE_ASPECT_THRESHOLD
+
+            // Background height is based on logical height, with sensible bounds so an
+            // unusually tall or short display cannot make the art dominate/disappear.
+            val artHeightDp = (heightDp * BACKGROUND_ART_HEIGHT_FACTOR)
+                .coerceIn(MIN_BACKGROUND_ART_HEIGHT_DP, MAX_BACKGROUND_ART_HEIGHT_DP)
+
+            // Pony size follows the short side so portrait/landscape rotation does not
+            // suddenly make the sprites tiny or enormous. It varies gently by device class.
+            val ponyHeightDp = (shortSideDp * PONY_HEIGHT_SHORT_SIDE_FACTOR)
+                .coerceIn(MIN_PONY_HEIGHT_DP, MAX_PONY_HEIGHT_DP)
+            val slotWidthDp = (ponyHeightDp * PONY_SLOT_WIDTH_FACTOR)
+                .coerceIn(MIN_PONY_SLOT_WIDTH_DP, MAX_PONY_SLOT_WIDTH_DP)
+            val marginDp = (shortSideDp * SIDE_MARGIN_SHORT_SIDE_FACTOR)
+                .coerceIn(MIN_SIDE_MARGIN_DP, MAX_SIDE_MARGIN_DP)
+
+            val groundFraction = if (isLandscape) LANDSCAPE_GROUND_LINE_FRACTION else PORTRAIT_GROUND_LINE_FRACTION
+
+            return ResponsiveSceneLayout(
+                widthPx = widthPx,
+                heightPx = heightPx,
+                density = density,
+                widthDp = widthDp,
+                heightDp = heightDp,
+                aspectRatio = aspectRatio,
+                isLandscape = isLandscape,
+                groundY = heightPx * groundFraction,
+                backgroundArtHeightPx = artHeightDp * density,
+                ponyHeightPx = ponyHeightDp * density,
+                ponySlotWidthPx = slotWidthDp * density,
+                horizontalMarginPx = marginDp * density
+            )
+        }
+
+        private fun rerollPonies() {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastRerollTimeMs < REROLL_DEBOUNCE_MS) return
+            lastRerollTimeMs = now
+            sceneLayout?.let { rebuildPonySlots(it, forceDifferentSelection = true) }
+        }
+
+        private fun rebuildPonySlots(layout: ResponsiveSceneLayout, forceDifferentSelection: Boolean) {
+            if (layout.widthPx <= 0f || ponySprites.isEmpty()) {
+                ponySlots = emptyList()
+                return
+            }
+
+            val availableWidth = (layout.widthPx - layout.horizontalMarginPx * 2f).coerceAtLeast(1f)
+            val count = floor(availableWidth / layout.ponySlotWidthPx)
+                .toInt()
+                .coerceAtLeast(1)
+                .coerceAtMost(ponySprites.size)
+            val cellWidth = availableWidth / count
+            val previousVisibleNames = ponySlots.map { it.sprite.fileName }.toSet()
+
+            if (forceDifferentSelection) {
+                var newSelection = ponySprites.shuffled().take(count)
+                if (ponySprites.size > count && newSelection.all { it.fileName in previousVisibleNames }) {
+                    val replacement = ponySprites.filter { it.fileName !in previousVisibleNames }.randomOrNull()
+                    if (replacement != null && newSelection.isNotEmpty()) {
+                        newSelection = (newSelection.dropLast(1) + replacement).shuffled()
+                    }
+                }
+                ponySelection = newSelection
+            } else {
+                // Reflow only: keep the existing selection pool and add characters if
+                // a wider surface can display more. Do not discard hidden entries on a
+                // narrow layout, so rotating back restores the same cast.
+                if (ponySelection.isEmpty()) {
+                    ponySelection = ponySprites.shuffled().take(count)
+                } else if (ponySelection.size < count) {
+                    val chosenNames = ponySelection.map { it.fileName }.toSet()
+                    val additions = ponySprites
+                        .filterNot { it.fileName in chosenNames }
+                        .shuffled()
+                        .take(count - ponySelection.size)
+                    ponySelection = ponySelection + additions
+                }
+            }
+
+            val selectedForThisSurface = ponySelection.take(count)
+            ponySlots = selectedForThisSurface.mapIndexed { index, sprite ->
+                // Integer enlargement preserves the native source pixel grid.
+                val integerScale = max(
+                    1,
+                    (layout.ponyHeightPx / sprite.movie.height().coerceAtLeast(1)).roundToInt()
+                )
+                val phase = ponyPhaseOffsets.getOrPut(sprite.fileName) {
+                    Random.nextLong(sprite.durationMs.toLong())
+                }
+                PonySlot(
+                    sprite = sprite,
+                    centerX = layout.horizontalMarginPx + cellWidth * (index + 0.5f),
+                    integerScale = integerScale,
+                    phaseOffsetMs = phase
+                )
+            }
+        }
+
+        private fun ensureSkyGradient(layout: ResponsiveSceneLayout) {
+            val gradientEndY = (layout.groundY - layout.backgroundArtHeightPx).coerceAtLeast(1f)
+            if (layout.heightPx <= 0f) return
+            if (layout.heightPx == skyGradientHeight && gradientEndY == skyGradientEndY && skyGradient != null) return
+            val bitmap = backgroundBitmap ?: return
+            val topColor = bitmap.getPixel(bitmap.width / 2, 0)
+            val lowerSkyColor = bitmap.getPixel(
+                bitmap.width / 2,
+                ART_TOP_PX.coerceIn(0, bitmap.height - 1)
+            )
+            skyGradient = LinearGradient(
+                0f,
+                0f,
+                0f,
+                gradientEndY,
+                topColor,
+                lowerSkyColor,
+                Shader.TileMode.CLAMP
+            )
+            skyGradientHeight = layout.heightPx
+            skyGradientEndY = gradientEndY
+        }
+
+        private fun drawFrame() {
+            if (!surfaceReady) return
+            val canvas = try {
+                surfaceHolder.lockCanvas()
+            } catch (error: RuntimeException) {
+                Log.e(TAG, "lockCanvas failed", error)
+                null
+            } ?: return
+
+            try {
+                val elapsedMs = SystemClock.elapsedRealtime() - animationStartTime
+                var layout = sceneLayout
+                if (layout == null || layout.widthPx != canvas.width.toFloat() || layout.heightPx != canvas.height.toFloat()) {
+                    layout = calculateSceneLayout(canvas.width.toFloat(), canvas.height.toFloat())
+                    if (layout != null) {
+                        sceneLayout = layout
+                        rebuildPonySlots(layout, forceDifferentSelection = false)
+                    }
+                }
+                if (layout != null) {
+                    ensureSkyGradient(layout)
+                    drawScene(canvas, elapsedMs, layout)
+                }
+            } finally {
+                try {
+                    surfaceHolder.unlockCanvasAndPost(canvas)
+                } catch (error: RuntimeException) {
+                    Log.e(TAG, "unlockCanvas failed", error)
+                }
+            }
+        }
+
+        private fun drawScene(canvas: Canvas, elapsedMs: Long, layout: ResponsiveSceneLayout) {
+            val width = canvas.width.toFloat()
+            val height = canvas.height.toFloat()
+            if (width <= 0f || height <= 0f) return
+
+            val bitmap = backgroundBitmap
+            val groundY = layout.groundY
+            val launcherPageShift = if (launcherOffsetEnabled) {
+                (launcherOffsetX - 0.5f) * width * HOME_PAGE_PARALLAX_FRACTION
+            } else {
+                0f
+            }
+
+            if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+                val visibleBottom = backgroundVisibleBottomPx.coerceIn(1, bitmap.height)
+                val artTop = ART_TOP_PX.coerceIn(0, visibleBottom - 1)
+                val artHeight = (visibleBottom - artTop).coerceAtLeast(1)
+                val sourceRect = Rect(0, artTop, bitmap.width, visibleBottom)
+
+                val targetArtHeight = layout.backgroundArtHeightPx
+                val scale = targetArtHeight / artHeight.toFloat()
+                val tileWidth = bitmap.width * scale
+                val top = groundY - targetArtHeight
+
+                val skyColorAtTop = bitmap.getPixel(bitmap.width / 2, 0)
+                canvas.drawColor(skyColorAtTop)
+                skyPaint.shader = skyGradient
+                canvas.drawRect(0f, 0f, width, top.coerceAtLeast(0f), skyPaint)
+                skyPaint.shader = null
+
+                val loopWidth = tileWidth * 2f
+                val scrollSpeed = SCROLL_SPEED_DP_PER_SECOND * resources.displayMetrics.density
+                // Positive offset moves the panorama to the RIGHT. Tile indices
+                // are calculated from the shifted origin so the full surface stays covered.
+                val rawOffset = (elapsedMs / 1000f) * scrollSpeed + launcherPageShift
+                val offset = ((rawOffset % loopWidth) + loopWidth) % loopWidth
+                val firstTile = floor((-offset) / tileWidth).toInt() - 1
+                val lastTile = floor((width - offset) / tileWidth).toInt() + 1
+                val overlap = SEAM_OVERLAP_DP * resources.displayMetrics.density
+
+                for (tileIndex in firstTile..lastTile) {
+                    val tileLeft = tileIndex * tileWidth + offset
+                    val destination = RectF(
+                        tileLeft - overlap,
+                        top,
+                        tileLeft + tileWidth + overlap,
+                        groundY
+                    )
+                    val saveCount = canvas.save()
+                    if (tileIndex % 2 != 0) {
+                        canvas.scale(-1f, 1f, tileLeft + tileWidth / 2f, 0f)
+                    }
+                    canvas.drawBitmap(bitmap, sourceRect, destination, backgroundPaint)
+                    canvas.restoreToCount(saveCount)
+                }
+            } else {
+                canvas.drawColor(Color.rgb(112, 137, 190))
+            }
+
+            // Fill the otherwise empty lower part of the screen with a snow field
+            // and three smooth vector ridges. Each ridge has its own slower speed,
+            // creating a subtle parallax effect beneath the fixed pony baseline.
+            drawSnowdrifts(canvas, width, height, groundY, elapsedMs, layout, launcherPageShift)
+
+            // Render each GIF at its original dimensions, then scale it by an
+            // integer factor into an integer destination rectangle.
+            val baselineY = groundY.roundToInt()
+            for (slot in ponySlots) {
+                val sprite = slot.sprite
+                val movie = sprite.movie
+                val time = ((elapsedMs + slot.phaseOffsetMs) % sprite.durationMs).toInt()
+                movie.setTime(time)
+
+                sprite.frameBitmap.eraseColor(Color.TRANSPARENT)
+                movie.draw(sprite.frameCanvas, 0f, 0f, nativeGifPaint)
+
+                val drawWidth = movie.width() * slot.integerScale
+                val drawHeight = movie.height() * slot.integerScale
+                val bottomCorrection = sprite.bottomTransparentPixels * slot.integerScale
+                val left = (slot.centerX - drawWidth / 2f).roundToInt()
+                val bottom = baselineY + bottomCorrection
+                val destination = Rect(left, bottom - drawHeight, left + drawWidth, bottom)
+                canvas.drawBitmap(sprite.frameBitmap, null, destination, pixelArtPaint)
+            }
+
+        }
+
+        private fun drawSnowdrifts(
+            canvas: Canvas,
+            width: Float,
+            height: Float,
+            groundY: Float,
+            elapsedMs: Long,
+            layout: ResponsiveSceneLayout,
+            launcherPageShift: Float
+        ) {
+            if (height <= groundY || width <= 0f) return
+
+            val density = layout.density
+            val remainingHeight = height - groundY
+
+            // The base fill guarantees that no empty/transparent band remains.
+            canvas.drawRect(0f, groundY, width, height, snowBasePaint)
+
+            // Every ridge is a smooth periodic vector contour. Since its profile
+            // is calculated from sine waves rather than a finite bitmap, it has no
+            // tile seam and can extend to any screen width or height.
+            drawSnowDriftLayer(
+                canvas = canvas, width = width, height = height, groundY = groundY,
+                elapsedMs = elapsedMs, density = density, remainingHeight = remainingHeight,
+                launcherPageShift = launcherPageShift,
+                baseFraction = 0.105f, amplitudeFraction = 0.050f,
+                wavelengthFraction = 0.92f, parallaxFactor = 0.13f, phase = 0.35f,
+                fillPaint = snowFarPaint, highlightPaint = snowFarHighlightPaint
+            )
+            drawSnowDriftLayer(
+                canvas = canvas, width = width, height = height, groundY = groundY,
+                elapsedMs = elapsedMs, density = density, remainingHeight = remainingHeight,
+                launcherPageShift = launcherPageShift,
+                baseFraction = 0.405f, amplitudeFraction = 0.090f,
+                wavelengthFraction = 0.70f, parallaxFactor = 0.29f, phase = 2.15f,
+                fillPaint = snowMiddlePaint, highlightPaint = snowMiddleHighlightPaint
+            )
+            drawSnowDriftLayer(
+                canvas = canvas, width = width, height = height, groundY = groundY,
+                elapsedMs = elapsedMs, density = density, remainingHeight = remainingHeight,
+                launcherPageShift = launcherPageShift,
+                baseFraction = 0.735f, amplitudeFraction = 0.105f,
+                wavelengthFraction = 0.52f, parallaxFactor = 0.47f, phase = 4.05f,
+                fillPaint = snowFrontPaint, highlightPaint = snowFrontHighlightPaint
+            )
+        }
+
+        private fun drawSnowDriftLayer(
+            canvas: Canvas,
+            width: Float,
+            height: Float,
+            groundY: Float,
+            elapsedMs: Long,
+            density: Float,
+            remainingHeight: Float,
+            launcherPageShift: Float,
+            baseFraction: Float,
+            amplitudeFraction: Float,
+            wavelengthFraction: Float,
+            parallaxFactor: Float,
+            phase: Float,
+            fillPaint: Paint,
+            highlightPaint: Paint
+        ) {
+            val period = max(width * wavelengthFraction, 180f * density)
+            val amplitude = remainingHeight * amplitudeFraction
+            val baseOffset = remainingHeight * baseFraction
+            val travel = elapsedMs / 1000f * SCROLL_SPEED_DP_PER_SECOND * density * parallaxFactor +
+                launcherPageShift * parallaxFactor
+            val twoPi = (2.0 * PI).toFloat()
+            val step = max(6f * density, 1f)
+
+            snowFillPath.reset()
+            snowCrestPath.reset()
+
+            fun crestY(x: Float): Float {
+                val wave = (twoPi * (x - travel) / period) + phase
+                val broad = sin(wave.toDouble()).toFloat()
+                val small = sin((wave * 2.17f + phase * 0.61f).toDouble()).toFloat()
+                return groundY + baseOffset + amplitude * (broad * 0.78f + small * 0.22f)
+            }
+
+            var x = 0f
+            var y = crestY(x)
+            snowFillPath.moveTo(0f, y)
+            snowCrestPath.moveTo(0f, y)
+
+            while (x < width) {
+                x = (x + step).coerceAtMost(width)
+                y = crestY(x)
+                snowFillPath.lineTo(x, y)
+                snowCrestPath.lineTo(x, y)
+            }
+
+            snowFillPath.lineTo(width, height)
+            snowFillPath.lineTo(0f, height)
+            snowFillPath.close()
+
+            canvas.drawPath(snowFillPath, fillPaint)
+            canvas.drawPath(snowCrestPath, highlightPaint)
+        }
+
+    }
+
+    private companion object {
+        private const val TAG = "PonyWallpaper"
+        private const val FRAME_INTERVAL_MS = 16L
+        private const val ART_TOP_PX = 270
+
+        // Responsive scene rules. Values are in dp and are deliberately expressed as
+        // ratios/clamps rather than device-specific resolutions or model names.
+        private const val LANDSCAPE_ASPECT_THRESHOLD = 1.15f
+        private const val BACKGROUND_ART_HEIGHT_FACTOR = 0.285f
+        private const val MIN_BACKGROUND_ART_HEIGHT_DP = 120f
+        private const val MAX_BACKGROUND_ART_HEIGHT_DP = 280f
+        private const val PORTRAIT_GROUND_LINE_FRACTION = 0.76f
+        private const val LANDSCAPE_GROUND_LINE_FRACTION = 0.74f
+        private const val PONY_HEIGHT_SHORT_SIDE_FACTOR = 0.22f
+        private const val MIN_PONY_HEIGHT_DP = 76f
+        private const val MAX_PONY_HEIGHT_DP = 90f
+        private const val PONY_SLOT_WIDTH_FACTOR = 1.9f
+        private const val MIN_PONY_SLOT_WIDTH_DP = 148f
+        private const val MAX_PONY_SLOT_WIDTH_DP = 180f
+        private const val SIDE_MARGIN_SHORT_SIDE_FACTOR = 0.015f
+        private const val MIN_SIDE_MARGIN_DP = 6f
+        private const val MAX_SIDE_MARGIN_DP = 14f
+
+        private const val SCROLL_SPEED_DP_PER_SECOND = 54f
+        private const val HOME_PAGE_PARALLAX_FRACTION = 0.10f
+        private const val SEAM_OVERLAP_DP = 1.0f
+        private const val REROLL_DEBOUNCE_MS = 1200L
+    }
+}
