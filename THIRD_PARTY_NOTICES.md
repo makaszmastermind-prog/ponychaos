@@ -1,4 +1,4 @@
-# Third-party notices for Pony Chaos 1.0.12
+# Third-party notices for Pony Chaos 1.0.14
 
 This update introduces the following open-source components:
 
