@@ -429,6 +429,7 @@ private class PortauModel {
         playerHand.removeAt(handIndex)
         playerLockedCardIds.clear()
         if (isJokerCapture) {
+            // Забранный с поля джокер и есть карта на замену.
             playerHand.add(existing!!.card)
             board[slot] = PortauPlaced(card, 0)
             status = "Ты забрал джокер! Очки за захват не начисляются."
@@ -437,9 +438,9 @@ private class PortauModel {
             board[slot] = PortauPlaced(card, 0)
             playerScore += earned
             status = "Ты получил $earned очк."
+            // При обычном ходе сразу добираем одну карту из колоды.
+            drawCard()?.let(playerHand::add)
         }
-        // После каждого сыгранного хода добираем карту, чтобы рука не уменьшалась.
-        drawCard()?.let(playerHand::add)
         finishOrPassToBot()
         return true
     }
@@ -486,6 +487,7 @@ private class PortauModel {
         val card = botHand.removeAt(best.first)
         val old = board[best.second]
         if (old?.card?.joker == true && !card.joker) {
+            // Забранный джокер заменяет боту сыгранную карту.
             botHand.add(old.card)
             board[best.second] = PortauPlaced(card, 1)
             status = "Соперник забрал джокер."
@@ -494,9 +496,8 @@ private class PortauModel {
             board[best.second] = PortauPlaced(card, 1)
             botScore += earned
             status = "Соперник получил $earned очк."
+            drawCard()?.let(botHand::add)
         }
-        // Бот, как и игрок, добирает замену после сыгранной карты.
-        drawCard()?.let(botHand::add)
         finishOrPassToPlayer()
     }
 
