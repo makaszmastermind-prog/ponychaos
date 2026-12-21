@@ -29,8 +29,8 @@ Validation status:
 - Source changes are on branch feature/1.0.12-games; main was not changed.
 - Native ABI packaging remains unrestricted: armeabi-v7a, arm64-v8a, and x86_64 are retained.
 - Minimum Android version remains Android 9 (API 28).
-- GitHub Actions build for 1.0.14 is in progress.
-- Physical-device testing of the new pony animations and mini-games is still pending.
+- GitHub Actions run #27 completed successfully for 1.0.14; clean assembleDebug passed.
+- APK and full project ZIP artifacts were uploaded successfully. User confirmed the installed app starts and works; exhaustive FPS/game testing across all supported device models remains outstanding.
 - PonyWallpaperService.kt was not modified; the stable Handler renderer remains intact.
 
 Important distribution note:
