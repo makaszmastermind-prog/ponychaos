@@ -82,6 +82,9 @@ class GamesActivity : Activity() {
         page.addView(gameCard("Pony Jump", "Прыгай по платформам всё выше. Управление — касанием левой или правой стороны.") {
             openExtraArcade(ArcadeExtraActivity.GAME_JUMP)
         }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("Pony Star Defender", "Космическая аркада: уклоняйся от магических зарядов, собирай звёзды и побеждай боссов.") {
+            startActivity(Intent(this, BulletHellActivity::class.java))
+        }, matchWrap().apply { bottomMargin = dp(10) })
 
         page.addView(gameCard("Змейка", "Собирай еду, расти и ставь рекорды. Управление — четырьмя стрелками внизу экрана.") {
             startActivity(Intent(this, SnakeActivity::class.java))
