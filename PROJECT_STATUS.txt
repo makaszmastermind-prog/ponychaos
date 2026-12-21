@@ -1,40 +1,36 @@
-Pony Chaos 1.0.13 — bullet hell arcade update (feature branch)
+Pony Chaos 1.0.14 — expanded pony collection (feature branch)
 
 Preserved from 1.0.11:
-- Existing 120+ pony GIF animations with prebuilt PNG sprite strips.
-- Stable Handler-based wallpaper frame scheduling retained from version 0.3.2.1.
+- Existing stable Handler-based wallpaper frame scheduling retained from version 0.3.2.1.
 - Launcher icon based on the user-supplied Chrysalis image.
 - Main page with wallpaper preview, settings, and offline games.
 - Existing background photo picker, background options, firework settings, and diagnostics.
-- Existing 2048, Checkers, Minesweeper, Tic-Tac-Toe, UNO, Portau, Flappy Pegasus, Tower Stacker, and Pony Jump games retained.
+- Existing 2048, Checkers, Minesweeper, Tic-Tac-Toe, UNO, Portau, Flappy Pegasus, Tower Stacker, Pony Jump, Snake, Tetris, Chess, and Pony Star Defender games retained.
 - UNO and Portau activities continue to request landscape orientation.
 - Wallpaper rendering service was not modified.
 
-Pony Chaos 1.0.12 changes retained:
-- Portau: the player sees all four opponent cards face-up, including rank and suit; shared-board cards show their actual rank and suit.
-- Flappy Pegasus: larger safe gap, reduced pipe speed, clamped gap positions, and bounded vertical movement between consecutive gaps.
-- Snake: offline game with four on-screen arrow buttons, growth, points, persistent high score, pause, and restart.
-- Tetris: offline game with rotation, movement, line clears, score/level/high score, pause, and restart.
-- Chess: offline board against bundled Stockfish Lite, using Chesslib for legal moves and game rules.
-- Chess: Stockfish runs locally; license notices are bundled and documented in THIRD_PARTY_NOTICES.md.
-
-Pony Chaos 1.0.13 changes:
+Pony Chaos 1.0.13 changes retained:
 - Main screen: the "Открыть системный список обоев" fallback is shown on all devices, not only Xiaomi-family devices.
 - Xiaomi/Redmi/POCO devices retain the additional HyperOS-specific help hint.
-- Added Pony Star Defender: an offline vertical bullet-hell shoot-'em-up with touch-drag movement, automatic star shots, enemy formations, aimed/fan projectile patterns, boss encounters, star pickups, three lives, a charged screen-clearing pulse, waves, pause/restart, and persistent high score.
-- Pony Star Defender is implemented with Android Canvas and a Handler game loop; no game engine or new third-party dependency was added.
+- Pony Star Defender remains an offline vertical bullet-hell shoot-'em-up implemented with Android Canvas and a Handler game loop.
+
+Pony Chaos 1.0.14 changes:
+- Added 14 new pony GIF animations: 121.gif through 134.gif.
+- Pony collection now contains 134 GIF animations.
+- CI installs Pillow and runs tools/build_pony_sheets.py before building.
+- CI commits generated PNG sprite strips and updated animations.json to this feature branch so the complete project archive contains the generated cache.
+- Wallpaper renderer and PonyWallpaperService.kt are intentionally unchanged.
 
 Version:
-- versionCode 29
-- versionName 1.0.13
+- versionCode 30
+- versionName 1.0.14
 
 Validation status:
 - Source changes are on branch feature/1.0.12-games; main was not changed.
-- Native ABI packaging is unrestricted: armeabi-v7a, arm64-v8a, and x86_64 are retained.
+- Native ABI packaging remains unrestricted: armeabi-v7a, arm64-v8a, and x86_64 are retained.
 - Minimum Android version remains Android 9 (API 28).
-- GitHub Actions run #22 completed successfully for version 1.0.13; both the Debug APK and complete project ZIP were uploaded.
-- The generated APK includes armeabi-v7a, arm64-v8a, and x86_64 native libraries.
-- Physical-device testing of Pony Star Defender and the other mini-games is still pending.
+- GitHub Actions build for 1.0.14 is in progress.
+- Physical-device testing of the new pony animations and mini-games is still pending.
 - PonyWallpaperService.kt was not modified; the stable Handler renderer remains intact.
 
 Important distribution note:
