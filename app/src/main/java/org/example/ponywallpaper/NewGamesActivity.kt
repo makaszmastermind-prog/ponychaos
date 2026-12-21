@@ -1,6 +1,7 @@
 package org.example.ponywallpaper
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -15,6 +16,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.github.bhlangonijr.chesslib.Board
 import com.github.bhlangonijr.chesslib.Piece
@@ -703,6 +705,8 @@ class ChessActivity : Activity() {
         ).apply { gravity = Gravity.CENTER; setPadding(dp(4), dp(10), dp(4), dp(10)) }, fullWrap())
         newGameButton = gameButton("Новая партия") { newGame() }
         root.addView(newGameButton, fullWrap())
+        root.addView(gameButton("Открытые лицензии", 14f) { showOpenSourceLicenses() },
+            fullWrap().apply { topMargin = dp(6) })
         setContentView(root)
         chessBoard.setPosition(board, null, emptyList())
     }
@@ -773,7 +777,7 @@ class ChessActivity : Activity() {
                     engine.setOption("Skill Level", "20")
                     engine.setOption("UCI_LimitStrength", "false")
                     engine.setPosition(fen = fen)
-                    engine.search(moveTime = 1700L).bestMove
+                    engine.search(moveTime = 2500L).bestMove
                 }
             } catch (error: Exception) {
                 null
@@ -781,7 +785,8 @@ class ChessActivity : Activity() {
             if (serial != gameSerial || isFinishing) return@launch
             thinking = false
             if (result.isNullOrBlank() || result == "(none)") {
-                updateGameStatus()
+                status.text = "Не удалось получить ответ Stockfish. Проверь сборку приложения и начни новую партию."
+                gameFinished = true
                 chessBoard.setPosition(board, null, emptyList())
                 return@launch
             }
@@ -820,6 +825,37 @@ class ChessActivity : Activity() {
             else -> "Ход компьютера…"
         }
         return false
+    }
+
+    private fun showOpenSourceLicenses() {
+        val entries = arrayOf(
+            "Stockfish Multiplatform Lite — GPL-3.0",
+            "Chesslib — Apache-2.0"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Открытые лицензии")
+            .setItems(entries) { _, index ->
+                val assetPath = if (index == 0) {
+                    "licenses/STOCKFISH-GPL-3.0.txt"
+                } else {
+                    "licenses/CHESSLIB-APACHE-2.0.txt"
+                }
+                val licenseText = assets.open(assetPath).bufferedReader().use { it.readText() }
+                val content = TextView(this).apply {
+                    text = licenseText
+                    textSize = 12f
+                    setTextColor(Color.rgb(35, 54, 68))
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                }
+                val scroll = ScrollView(this).apply { addView(content) }
+                AlertDialog.Builder(this)
+                    .setTitle(entries[index])
+                    .setView(scroll)
+                    .setPositiveButton("Закрыть", null)
+                    .show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun newGame() {
