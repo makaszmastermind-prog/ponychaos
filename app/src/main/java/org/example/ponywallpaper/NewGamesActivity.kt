@@ -1,0 +1,984 @@
+package org.example.ponywallpaper
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.github.bhlangonijr.chesslib.Board
+import com.github.bhlangonijr.chesslib.Piece
+import com.github.bhlangonijr.chesslib.Side
+import com.github.bhlangonijr.chesslib.Square
+import com.github.bhlangonijr.chesslib.move.Move
+import fr.axl_lvy.stockfish_multiplatform.getStockfish
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.random.Random
+
+/**
+ * Standalone offline mini-games. These activities never access the wallpaper renderer.
+ */
+class SnakeActivity : Activity() {
+    private lateinit var board: SnakeBoardView
+    private lateinit var scoreLabel: TextView
+    private lateinit var pauseButton: TextView
+    private val prefs by lazy { getSharedPreferences("pony_chaos_records", MODE_PRIVATE) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = gameRoot()
+        root.addView(gameHeader("Змейка"), fullWrap())
+        scoreLabel = gameLabel("", 16f, Color.rgb(35, 54, 68), true)
+        root.addView(scoreLabel, fullWrap().apply { bottomMargin = dp(6) })
+
+        board = SnakeBoardView(this) { score, record, finished ->
+            scoreLabel.text = "Очки: " + score + "   Рекорд: " + record +
+                if (finished) "   ·   Игра окончена" else ""
+        }
+        board.setRecord(prefs.getInt("snake_record", 0))
+        root.addView(board, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ).apply {
+            topMargin = dp(4)
+            bottomMargin = dp(8)
+        })
+
+        val pad = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        pad.addView(directionButton("↑") { board.changeDirection(SnakeDirection.UP) },
+            LinearLayout.LayoutParams(dp(72), dp(48)).apply { bottomMargin = dp(4) })
+        val middle = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        middle.addView(directionButton("←") { board.changeDirection(SnakeDirection.LEFT) },
+            LinearLayout.LayoutParams(dp(72), dp(48)).apply { rightMargin = dp(4) })
+        middle.addView(directionButton("→") { board.changeDirection(SnakeDirection.RIGHT) },
+            LinearLayout.LayoutParams(dp(72), dp(48)).apply { leftMargin = dp(4) })
+        pad.addView(middle)
+        pad.addView(directionButton("↓") { board.changeDirection(SnakeDirection.DOWN) },
+            LinearLayout.LayoutParams(dp(72), dp(48)).apply { topMargin = dp(4) })
+        root.addView(pad, fullWrap().apply { bottomMargin = dp(8) })
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        pauseButton = gameButton("Пауза") {
+            val paused = board.togglePause()
+            pauseButton.text = if (paused) "Продолжить" else "Пауза"
+        }
+        actions.addView(pauseButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+            rightMargin = dp(5)
+        })
+        actions.addView(gameButton("Заново") {
+            board.newGame()
+            pauseButton.text = "Пауза"
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+            leftMargin = dp(5)
+        })
+        root.addView(actions, fullWrap())
+        setContentView(root)
+        board.newGame()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (::board.isInitialized) board.pauseForLifecycle()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::board.isInitialized) board.resumeForLifecycle()
+    }
+
+    override fun onDestroy() {
+        if (::board.isInitialized) board.dispose()
+        super.onDestroy()
+    }
+
+    private fun directionButton(text: String, action: () -> Unit) =
+        gameButton(text, action, 23f)
+    
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+}
+
+private enum class SnakeDirection { UP, DOWN, LEFT, RIGHT }
+private data class SnakeCell(val x: Int, val y: Int)
+
+private class SnakeBoardView(
+    context: Context,
+    private val onScoreChanged: (Int, Int, Boolean) -> Unit
+) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val handler = Handler(Looper.getMainLooper())
+    private val snake = mutableListOf<SnakeCell>()
+    private var food = SnakeCell(5, 5)
+    private var direction = SnakeDirection.RIGHT
+    private var nextDirection = SnakeDirection.RIGHT
+    private var columns = 20
+    private var rows = 24
+    private var score = 0
+    private var record = 0
+    private var paused = false
+    private var lifecyclePaused = false
+    private var finished = false
+    private var running = false
+    private val tickMs = 145L
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!running || paused || lifecyclePaused || finished) return
+            step()
+            invalidate()
+            if (!finished && !paused && !lifecyclePaused) handler.postDelayed(this, tickMs)
+        }
+    }
+
+    fun setRecord(value: Int) {
+        record = value.coerceAtLeast(0)
+    }
+
+    fun newGame() {
+        handler.removeCallbacks(tick)
+        score = 0
+        paused = false
+        finished = false
+        direction = SnakeDirection.RIGHT
+        nextDirection = direction
+        calculateGrid()
+        snake.clear()
+        val cx = columns / 2
+        val cy = rows / 2
+        snake.add(SnakeCell(cx, cy))
+        snake.add(SnakeCell(cx - 1, cy))
+        snake.add(SnakeCell(cx - 2, cy))
+        placeFood()
+        running = true
+        notifyScore()
+        if (!lifecyclePaused) handler.postDelayed(tick, tickMs)
+        invalidate()
+    }
+
+    private fun calculateGrid() {
+        val cell = min(width / 20f, height / 25f).coerceAtLeast(1f)
+        columns = (width / cell).toInt().coerceIn(12, 28)
+        rows = (height / cell).toInt().coerceIn(16, 34)
+    }
+
+    fun changeDirection(value: SnakeDirection) {
+        if (finished || paused) return
+        val opposite = when (direction) {
+            SnakeDirection.UP -> value == SnakeDirection.DOWN
+            SnakeDirection.DOWN -> value == SnakeDirection.UP
+            SnakeDirection.LEFT -> value == SnakeDirection.RIGHT
+            SnakeDirection.RIGHT -> value == SnakeDirection.LEFT
+        }
+        if (!opposite) nextDirection = value
+    }
+
+    fun togglePause(): Boolean {
+        if (finished) return false
+        paused = !paused
+        handler.removeCallbacks(tick)
+        if (!paused && !lifecyclePaused && running) handler.postDelayed(tick, tickMs)
+        invalidate()
+        return paused
+    }
+
+    fun pauseForLifecycle() {
+        lifecyclePaused = true
+        handler.removeCallbacks(tick)
+    }
+
+    fun resumeForLifecycle() {
+        lifecyclePaused = false
+        if (running && !paused && !finished) {
+            handler.removeCallbacks(tick)
+            handler.postDelayed(tick, tickMs)
+        }
+    }
+
+    fun dispose() {
+        running = false
+        handler.removeCallbacksAndMessages(null)
+    }
+
+    private fun placeFood() {
+        val occupied = snake.toHashSet()
+        val free = ArrayList<SnakeCell>()
+        for (y in 0 until rows) for (x in 0 until columns) {
+            val cell = SnakeCell(x, y)
+            if (cell !in occupied) free.add(cell)
+        }
+        food = free.randomOrNull() ?: run {
+            finished = true
+            food
+        }
+    }
+
+    private fun step() {
+        direction = nextDirection
+        val head = snake.first()
+        val next = when (direction) {
+            SnakeDirection.UP -> SnakeCell(head.x, head.y - 1)
+            SnakeDirection.DOWN -> SnakeCell(head.x, head.y + 1)
+            SnakeDirection.LEFT -> SnakeCell(head.x - 1, head.y)
+            SnakeDirection.RIGHT -> SnakeCell(head.x + 1, head.y)
+        }
+        val eating = next == food
+        val bodyToCheck = if (eating) snake else snake.dropLast(1)
+        if (next.x !in 0 until columns || next.y !in 0 until rows || next in bodyToCheck) {
+            finished = true
+            running = false
+            notifyScore()
+            return
+        }
+        snake.add(0, next)
+        if (eating) {
+            score += 10
+            if (score > record) record = score
+            placeFood()
+            notifyScore()
+        } else {
+            snake.removeAt(snake.lastIndex)
+        }
+    }
+
+    private fun notifyScore() = onScoreChanged(score, record, finished)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawColor(Color.rgb(226, 241, 238))
+        val cell = min(width.toFloat() / columns, height.toFloat() / rows)
+        val left = (width - cell * columns) / 2f
+        val top = (height - cell * rows) / 2f
+        paint.color = Color.argb(35, 30, 70, 65)
+        paint.strokeWidth = density
+        for (x in 0..columns) {
+            val px = left + x * cell
+            canvas.drawLine(px, top, px, top + rows * cell, paint)
+        }
+        for (y in 0..rows) {
+            val py = top + y * cell
+            canvas.drawLine(left, py, left + columns * cell, py, paint)
+        }
+
+        paint.color = Color.rgb(232, 83, 91)
+        canvas.drawCircle(
+            left + (food.x + 0.5f) * cell,
+            top + (food.y + 0.5f) * cell,
+            cell * 0.34f, paint
+        )
+        snake.forEachIndexed { index, part ->
+            paint.color = if (index == 0) Color.rgb(22, 119, 88) else Color.rgb(49, 164, 120)
+            val pad = cell * 0.07f
+            val rect = RectF(
+                left + part.x * cell + pad,
+                top + part.y * cell + pad,
+                left + (part.x + 1) * cell - pad,
+                top + (part.y + 1) * cell - pad
+            )
+            canvas.drawRoundRect(rect, cell * 0.2f, cell * 0.2f, paint)
+        }
+
+        if (paused || finished) {
+            paint.color = Color.argb(175, 20, 39, 43)
+            canvas.drawRoundRect(
+                RectF(width * 0.12f, height * 0.40f, width * 0.88f, height * 0.60f),
+                cell * 0.35f, cell * 0.35f, paint
+            )
+            paint.color = Color.WHITE
+            paint.textSize = cell * 0.95f
+            paint.textAlign = Paint.Align.CENTER
+            paint.typeface = Typeface.DEFAULT_BOLD
+            canvas.drawText(
+                if (finished) "Игра окончена" else "Пауза",
+                width / 2f, height * 0.515f, paint
+            )
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        resumeForLifecycle()
+    }
+
+    override fun onDetachedFromWindow() {
+        pauseForLifecycle()
+        super.onDetachedFromWindow()
+    }
+}
+
+class TetrisActivity : Activity() {
+    private lateinit var game: TetrisBoardView
+    private lateinit var status: TextView
+    private lateinit var pauseButton: TextView
+    private val prefs by lazy { getSharedPreferences("pony_chaos_records", MODE_PRIVATE) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = gameRoot()
+        root.addView(gameHeader("Тетрис"), fullWrap())
+        status = gameLabel("", 16f, Color.rgb(35, 54, 68), true)
+        root.addView(status, fullWrap().apply { bottomMargin = dp(6) })
+        game = TetrisBoardView(this) { score, level, record, over ->
+            status.text = "Очки: " + score + "   Уровень: " + level + "   Рекорд: " + record +
+                if (over) "   ·   Игра окончена" else ""
+        }
+        game.setRecord(prefs.getInt("tetris_record", 0))
+        root.addView(game, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ).apply { bottomMargin = dp(8) })
+
+        val firstRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        firstRow.addView(gameButton("←") { game.move(-1) }, controlWeight())
+        firstRow.addView(gameButton("⟳") { game.rotate() }, controlWeight().apply {
+            leftMargin = dp(5); rightMargin = dp(5)
+        })
+        firstRow.addView(gameButton("→") { game.move(1) }, controlWeight())
+        root.addView(firstRow, fullWrap().apply { bottomMargin = dp(6) })
+
+        val secondRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        secondRow.addView(gameButton("↓", 19f) { game.softDrop() }, controlWeight())
+        secondRow.addView(gameButton("Сбросить", 14f) { game.hardDrop() }, controlWeight().apply {
+            leftMargin = dp(5); rightMargin = dp(5)
+        })
+        pauseButton = gameButton("Пауза", 14f) {
+            val paused = game.togglePause()
+            pauseButton.text = if (paused) "Продолжить" else "Пауза"
+        }
+        secondRow.addView(pauseButton, controlWeight())
+        root.addView(secondRow, fullWrap())
+        root.addView(gameButton("Новая игра", 14f) {
+            game.newGame()
+            pauseButton.text = "Пауза"
+        }, fullWrap().apply { topMargin = dp(6) })
+        setContentView(root)
+        game.newGame()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (::game.isInitialized) game.pauseForLifecycle()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::game.isInitialized) game.resumeForLifecycle()
+    }
+
+    override fun onDestroy() {
+        if (::game.isInitialized) game.dispose()
+        super.onDestroy()
+    }
+
+    private fun controlWeight() = LinearLayout.LayoutParams(0, dp(48), 1f)
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+}
+
+private data class TetrisPiece(
+    val cells: List<Pair<Int, Int>>,
+    val color: Int
+) {
+    fun rotated(): TetrisPiece = copy(cells = cells.map { (x, y) -> Pair(3 - y, x) })
+}
+
+private class TetrisBoardView(
+    context: Context,
+    private val onStatus: (Int, Int, Int, Boolean) -> Unit
+) : View(context) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val density = resources.displayMetrics.density
+    private val board = Array(20) { IntArray(10) }
+    private var current = randomPiece()
+    private var pieceX = 3
+    private var pieceY = 0
+    private var score = 0
+    private var clearedLines = 0
+    private var record = 0
+    private var paused = false
+    private var lifecyclePaused = false
+    private var finished = false
+    private var active = false
+    private var lastDrop = SystemClock.uptimeMillis()
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!active || paused || lifecyclePaused || finished) return
+            val now = SystemClock.uptimeMillis()
+            val interval = (620L - (clearedLines / 10) * 55L).coerceAtLeast(110L)
+            if (now - lastDrop >= interval) {
+                lastDrop = now
+                if (!tryMove(0, 1)) lockPiece()
+            }
+            invalidate()
+            if (!finished && !paused && !lifecyclePaused) handler.postDelayed(this, 35L)
+        }
+    }
+
+    fun setRecord(value: Int) { record = value.coerceAtLeast(0) }
+
+    fun newGame() {
+        handler.removeCallbacks(tick)
+        for (row in board) row.fill(0)
+        score = 0
+        clearedLines = 0
+        paused = false
+        finished = false
+        active = true
+        spawnPiece()
+        lastDrop = SystemClock.uptimeMillis()
+        notifyStatus()
+        if (!lifecyclePaused) handler.postDelayed(tick, 35L)
+        invalidate()
+    }
+
+    fun move(dx: Int) {
+        if (!canPlay()) return
+        tryMove(dx, 0)
+        invalidate()
+    }
+
+    fun rotate() {
+        if (!canPlay()) return
+        val rotated = current.rotated()
+        val offsets = listOf(0, -1, 1, -2, 2)
+        for (offset in offsets) {
+            if (canPlace(pieceX + offset, pieceY, rotated)) {
+                current = rotated
+                pieceX += offset
+                break
+            }
+        }
+        invalidate()
+    }
+
+    fun softDrop() {
+        if (!canPlay()) return
+        if (tryMove(0, 1)) score += 1 else lockPiece()
+        notifyStatus()
+        invalidate()
+    }
+
+    fun hardDrop() {
+        if (!canPlay()) return
+        var distance = 0
+        while (tryMove(0, 1)) distance++
+        score += distance * 2
+        lockPiece()
+        invalidate()
+    }
+
+    fun togglePause(): Boolean {
+        if (finished) return false
+        paused = !paused
+        handler.removeCallbacks(tick)
+        if (!paused && active && !lifecyclePaused) handler.postDelayed(tick, 35L)
+        invalidate()
+        return paused
+    }
+
+    fun pauseForLifecycle() {
+        lifecyclePaused = true
+        handler.removeCallbacks(tick)
+    }
+
+    fun resumeForLifecycle() {
+        lifecyclePaused = false
+        if (active && !paused && !finished) {
+            handler.removeCallbacks(tick)
+            handler.postDelayed(tick, 35L)
+        }
+    }
+
+    fun dispose() {
+        active = false
+        handler.removeCallbacksAndMessages(null)
+    }
+
+    private fun canPlay() = active && !paused && !lifecyclePaused && !finished
+
+    private fun tryMove(dx: Int, dy: Int): Boolean {
+        if (!canPlace(pieceX + dx, pieceY + dy, current)) return false
+        pieceX += dx
+        pieceY += dy
+        return true
+    }
+
+    private fun canPlace(x: Int, y: Int, piece: TetrisPiece): Boolean =
+        piece.cells.all { (cx, cy) ->
+            val px = x + cx
+            val py = y + cy
+            px in 0..9 && py < 20 && (py < 0 || board[py][px] == 0)
+        }
+
+    private fun spawnPiece() {
+        current = randomPiece()
+        pieceX = 3
+        pieceY = 0
+        if (!canPlace(pieceX, pieceY, current)) {
+            finished = true
+            active = false
+        }
+        notifyStatus()
+    }
+
+    private fun lockPiece() {
+        current.cells.forEach { (x, y) ->
+            val px = pieceX + x
+            val py = pieceY + y
+            if (py in 0..19 && px in 0..9) board[py][px] = current.color
+        }
+        var removed = 0
+        var y = 19
+        while (y >= 0) {
+            if (board[y].all { it != 0 }) {
+                for (row in y downTo 1) board[row] = board[row - 1].clone()
+                board[0] = IntArray(10)
+                removed++
+            } else {
+                y--
+            }
+        }
+        if (removed > 0) {
+            clearedLines += removed
+            score += when (removed) {
+                1 -> 100
+                2 -> 300
+                3 -> 500
+                else -> 800
+            } * (1 + (clearedLines - removed) / 10)
+            if (score > record) record = score
+        }
+        spawnPiece()
+        lastDrop = SystemClock.uptimeMillis()
+        notifyStatus()
+    }
+
+    private fun randomPiece(): TetrisPiece {
+        val shapes = listOf(
+            listOf(0 to 1, 1 to 1, 2 to 1, 3 to 1) to Color.rgb(52, 190, 202),
+            listOf(1 to 0, 2 to 0, 1 to 1, 2 to 1) to Color.rgb(239, 195, 59),
+            listOf(1 to 0, 0 to 1, 1 to 1, 2 to 1) to Color.rgb(168, 111, 201),
+            listOf(0 to 0, 0 to 1, 1 to 1, 2 to 1) to Color.rgb(80, 137, 215),
+            listOf(2 to 0, 0 to 1, 1 to 1, 2 to 1) to Color.rgb(236, 145, 57),
+            listOf(1 to 0, 2 to 0, 0 to 1, 1 to 1) to Color.rgb(73, 176, 113),
+            listOf(0 to 0, 1 to 0, 1 to 1, 2 to 1) to Color.rgb(214, 91, 107)
+        )
+        val pick = shapes.random()
+        return TetrisPiece(pick.first, pick.second)
+    }
+
+    private fun notifyStatus() {
+        if (score > record) record = score
+        onStatus(score, clearedLines / 10 + 1, record, finished)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawColor(Color.rgb(231, 240, 246))
+        val cell = min(width.toFloat() / 10f, height.toFloat() / 20f)
+        val left = (width - cell * 10) / 2f
+        val top = (height - cell * 20) / 2f
+        paint.color = Color.rgb(34, 48, 65)
+        canvas.drawRoundRect(
+            RectF(left - density * 3, top - density * 3,
+                left + cell * 10 + density * 3, top + cell * 20 + density * 3),
+            density * 7, density * 7, paint
+        )
+        for (y in 0 until 20) for (x in 0 until 10) {
+            val color = board[y][x]
+            drawCell(canvas, left, top, cell, x, y,
+                if (color == 0) Color.rgb(46, 60, 77) else color)
+        }
+        if (!finished) current.cells.forEach { (x, y) ->
+            drawCell(canvas, left, top, cell, pieceX + x, pieceY + y, current.color)
+        }
+        if (paused || finished) {
+            paint.color = Color.argb(185, 15, 25, 38)
+            canvas.drawRoundRect(
+                RectF(width * 0.12f, height * 0.42f, width * 0.88f, height * 0.58f),
+                density * 12, density * 12, paint
+            )
+            paint.color = Color.WHITE
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = density * 23
+            paint.typeface = Typeface.DEFAULT_BOLD
+            canvas.drawText(if (finished) "Игра окончена" else "Пауза",
+                width / 2f, height * 0.515f, paint)
+        }
+    }
+
+    private fun drawCell(canvas: Canvas, left: Float, top: Float, size: Float, x: Int, y: Int, color: Int) {
+        val pad = size * 0.035f
+        val rect = RectF(left + x * size + pad, top + y * size + pad,
+            left + (x + 1) * size - pad, top + (y + 1) * size - pad)
+        paint.color = color
+        canvas.drawRoundRect(rect, size * 0.12f, size * 0.12f, paint)
+        if (color != Color.rgb(46, 60, 77)) {
+            paint.color = Color.argb(75, 255, 255, 255)
+            canvas.drawRoundRect(
+                RectF(rect.left + size * 0.08f, rect.top + size * 0.07f,
+                    rect.right - size * 0.08f, rect.top + size * 0.17f),
+                size * 0.06f, size * 0.06f, paint
+            )
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        resumeForLifecycle()
+    }
+
+    override fun onDetachedFromWindow() {
+        pauseForLifecycle()
+        super.onDetachedFromWindow()
+    }
+}
+
+class ChessActivity : Activity() {
+    private lateinit var chessBoard: ChessBoardView
+    private lateinit var status: TextView
+    private lateinit var newGameButton: TextView
+    private val board = Board()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var selectedFrom: Square? = null
+    private var allowedMoves: List<Move> = emptyList()
+    private var thinking = false
+    private var gameFinished = false
+    private var gameSerial = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = gameRoot()
+        root.addView(gameHeader("Шахматы"), fullWrap())
+        status = gameLabel("Твой ход · белые", 15f, Color.rgb(35, 54, 68), true)
+        root.addView(status, fullWrap().apply { bottomMargin = dp(8) })
+        chessBoard = ChessBoardView(this) { square -> onSquareTapped(square) }
+        val boardSize = min(
+            (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt() - 28,
+            520
+        ).coerceAtLeast(280)
+        root.addView(chessBoard, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(boardSize)
+        ))
+        root.addView(gameLabel(
+            "Ты играешь белыми. Выбери фигуру, затем клетку назначения. Компьютер играет на максимальной силе Stockfish.",
+            12f, Color.rgb(83, 101, 113), false
+        ).apply { gravity = Gravity.CENTER; setPadding(dp(4), dp(10), dp(4), dp(10)) }, fullWrap())
+        newGameButton = gameButton("Новая партия") { newGame() }
+        root.addView(newGameButton, fullWrap())
+        setContentView(root)
+        chessBoard.setPosition(board, null, emptyList())
+    }
+
+    override fun onDestroy() {
+        gameSerial++
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun onSquareTapped(square: Square) {
+        if (thinking || gameFinished) return
+        val chosen = selectedFrom
+        if (chosen == null) {
+            val piece = board.getPiece(square)
+            if (piece == Piece.NONE || piece.getPieceSide() != Side.WHITE) return
+            val moves = board.legalMoves().filter { it.from == square }
+            if (moves.isEmpty()) return
+            selectedFrom = square
+            allowedMoves = moves
+            chessBoard.setPosition(board, selectedFrom, allowedMoves)
+            return
+        }
+
+        if (square == chosen) {
+            selectedFrom = null
+            allowedMoves = emptyList()
+            chessBoard.setPosition(board, null, emptyList())
+            return
+        }
+
+        val options = allowedMoves.filter { it.to == square }
+        if (options.isNotEmpty()) {
+            val move = options.firstOrNull { it.promotion == Piece.WHITE_QUEEN } ?: options.first()
+            if (board.isMoveLegal(move, true) && board.doMove(move, true)) {
+                selectedFrom = null
+                allowedMoves = emptyList()
+                chessBoard.setPosition(board, null, emptyList())
+                if (updateGameStatus()) return
+                makeComputerMove()
+                return
+            }
+        }
+
+        val piece = board.getPiece(square)
+        if (piece != Piece.NONE && piece.getPieceSide() == Side.WHITE) {
+            selectedFrom = square
+            allowedMoves = board.legalMoves().filter { it.from == square }
+        } else {
+            selectedFrom = null
+            allowedMoves = emptyList()
+        }
+        chessBoard.setPosition(board, selectedFrom, allowedMoves)
+    }
+
+    private fun makeComputerMove() {
+        if (gameFinished || board.sideToMove != Side.BLACK) return
+        thinking = true
+        status.text = "Компьютер думает…"
+        val fen = board.fen
+        val serial = gameSerial
+        scope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    val engine = getStockfish()
+                    engine.setOption("Threads", "2")
+                    engine.setOption("Hash", "64")
+                    engine.setOption("Skill Level", "20")
+                    engine.setOption("UCI_LimitStrength", "false")
+                    engine.setPosition(fen = fen)
+                    engine.search(moveTime = 1700L).bestMove
+                }
+            } catch (error: Exception) {
+                null
+            }
+            if (serial != gameSerial || isFinishing) return@launch
+            thinking = false
+            if (result.isNullOrBlank() || result == "(none)") {
+                updateGameStatus()
+                chessBoard.setPosition(board, null, emptyList())
+                return@launch
+            }
+            try {
+                val move = Move(result, Side.BLACK)
+                if (board.isMoveLegal(move, true) && board.doMove(move, true)) {
+                    chessBoard.setPosition(board, null, emptyList())
+                    updateGameStatus()
+                } else {
+                    status.text = "Не удалось применить ход движка. Начни новую партию."
+                    gameFinished = true
+                }
+            } catch (error: Exception) {
+                status.text = "Ошибка шахматного движка. Начни новую партию."
+                gameFinished = true
+            }
+        }
+    }
+
+    private fun updateGameStatus(): Boolean {
+        if (board.isMated()) {
+            gameFinished = true
+            status.text = if (board.sideToMove == Side.WHITE) "Мат. Компьютер победил."
+                else "Мат. Ты победил!"
+            return true
+        }
+        if (board.isStaleMate() || board.isDraw()) {
+            gameFinished = true
+            status.text = "Ничья."
+            return true
+        }
+        status.text = when {
+            board.isKingAttacked() && board.sideToMove == Side.WHITE -> "Шах! Твой ход."
+            board.isKingAttacked() -> "Шах компьютеру."
+            board.sideToMove == Side.WHITE -> "Твой ход."
+            else -> "Ход компьютера…"
+        }
+        return false
+    }
+
+    private fun newGame() {
+        gameSerial++
+        thinking = false
+        gameFinished = false
+        selectedFrom = null
+        allowedMoves = emptyList()
+        board.loadFromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+        status.text = "Твой ход · белые"
+        chessBoard.setPosition(board, null, emptyList())
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+}
+
+private class ChessBoardView(
+    context: Context,
+    private val onSquareTapped: (Square) -> Unit
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val whiteSquare = Color.rgb(239, 226, 198)
+    private val darkSquare = Color.rgb(121, 153, 133)
+    private var board: Board? = null
+    private var selected: Square? = null
+    private var moves: List<Move> = emptyList()
+
+    fun setPosition(board: Board, selected: Square?, moves: List<Move>) {
+        this.board = board
+        this.selected = selected
+        this.moves = moves
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val size = min(width.toFloat(), height.toFloat())
+        val left = (width - size) / 2f
+        val top = (height - size) / 2f
+        val cell = size / 8f
+        val position = board ?: return
+        val targets = moves.map { it.to }.toSet()
+
+        for (row in 0 until 8) for (file in 0 until 8) {
+            val rank = 7 - row
+            val square = Square.squareAt(rank * 8 + file)
+            val rect = RectF(left + file * cell, top + row * cell,
+                left + (file + 1) * cell, top + (row + 1) * cell)
+            paint.color = if ((rank + file) % 2 == 0) whiteSquare else darkSquare
+            canvas.drawRect(rect, paint)
+            if (square == selected) {
+                paint.color = Color.argb(110, 255, 215, 0)
+                canvas.drawRect(rect, paint)
+            } else if (square in targets) {
+                paint.color = Color.argb(100, 25, 95, 160)
+                canvas.drawRect(rect, paint)
+            }
+            val piece = position.getPiece(square)
+            if (piece != Piece.NONE) {
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = cell * 0.76f
+                paint.typeface = Typeface.create("serif", Typeface.NORMAL)
+                paint.color = if (piece.getPieceSide() == Side.WHITE)
+                    Color.rgb(250, 250, 246) else Color.rgb(27, 35, 36)
+                val centerX = rect.centerX()
+                val centerY = rect.centerY() - (paint.ascent() + paint.descent()) / 2f
+                canvas.drawText(piece.fanSymbol, centerX, centerY, paint)
+                if (piece.getPieceSide() == Side.WHITE) {
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = cell * 0.018f
+                    paint.color = Color.rgb(54, 61, 58)
+                    canvas.drawText(piece.fanSymbol, centerX, centerY, paint)
+                    paint.style = Paint.Style.FILL
+                }
+            }
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_UP) {
+            val size = min(width.toFloat(), height.toFloat())
+            val left = (width - size) / 2f
+            val top = (height - size) / 2f
+            if (event.x >= left && event.x < left + size &&
+                event.y >= top && event.y < top + size
+            ) {
+                val cell = size / 8f
+                val file = ((event.x - left) / cell).toInt().coerceIn(0, 7)
+                val row = ((event.y - top) / cell).toInt().coerceIn(0, 7)
+                val rank = 7 - row
+                onSquareTapped(Square.squareAt(rank * 8 + file))
+                performClick()
+            }
+            return true
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+}
+
+private fun Activity.gameRoot(): LinearLayout = LinearLayout(this).apply {
+    orientation = LinearLayout.VERTICAL
+    gravity = Gravity.CENTER_HORIZONTAL
+    setPadding(gameDp(14), gameDp(8), gameDp(14), gameDp(12))
+    setBackgroundColor(Color.rgb(242, 247, 250))
+}
+
+private fun Activity.gameHeader(title: String): LinearLayout = LinearLayout(this).apply {
+    orientation = LinearLayout.HORIZONTAL
+    gravity = Gravity.CENTER_VERTICAL
+    val back = gameLabel("← Игры", 15f, Color.rgb(32, 75, 91), true).apply {
+        gravity = Gravity.CENTER
+        setOnClickListener { (context as? Activity)?.finish() }
+    }
+    addView(back, LinearLayout.LayoutParams(gameDp(82), gameDp(48)))
+    val heading = gameLabel(title, 22f, Color.rgb(28, 54, 68), true).apply {
+        gravity = Gravity.CENTER
+    }
+    addView(heading, LinearLayout.LayoutParams(0, gameDp(48), 1f))
+    addView(View(this@gameHeader.context), LinearLayout.LayoutParams(gameDp(82), gameDp(48)))
+}
+
+private fun Activity.gameLabel(
+    value: String,
+    size: Float,
+    color: Int,
+    bold: Boolean
+): TextView = TextView(this).apply {
+    text = value
+    textSize = size
+    setTextColor(color)
+    gravity = Gravity.CENTER
+    if (bold) setTypeface(typeface, Typeface.BOLD)
+}
+
+private fun Activity.gameButton(
+    value: String,
+    size: Float = 17f,
+    action: () -> Unit
+): TextView = TextView(this).apply {
+    text = value
+    textSize = size
+    gravity = Gravity.CENTER
+    setTextColor(Color.WHITE)
+    typeface = Typeface.DEFAULT_BOLD
+    background = android.graphics.drawable.GradientDrawable().apply {
+        setColor(Color.rgb(24, 132, 145))
+        cornerRadius = gameDp(11).toFloat()
+    }
+    isClickable = true
+    isFocusable = true
+    setOnClickListener { action() }
+    minHeight = gameDp(44)
+}
+
+private fun Activity.gameDp(value: Int): Int =
+    (value * resources.displayMetrics.density + 0.5f).toInt()
+
+private fun Activity.fullWrap(): LinearLayout.LayoutParams =
+    LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    )
