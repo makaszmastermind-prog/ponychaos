@@ -1,36 +1,30 @@
-Pony Chaos 1.0.14 — expanded pony collection (feature branch)
+Pony Chaos 1.0.15 — Portau rules update (feature branch)
 
-Preserved from 1.0.11:
+Preserved:
 - Existing stable Handler-based wallpaper frame scheduling retained from version 0.3.2.1.
-- Launcher icon based on the user-supplied Chrysalis image.
+- 134 pony GIF animations and generated PNG strips / animation timing metadata.
 - Main page with wallpaper preview, settings, and offline games.
 - Existing background photo picker, background options, firework settings, and diagnostics.
 - Existing 2048, Checkers, Minesweeper, Tic-Tac-Toe, UNO, Portau, Flappy Pegasus, Tower Stacker, Pony Jump, Snake, Tetris, Chess, and Pony Star Defender games retained.
 - UNO and Portau activities continue to request landscape orientation.
 - Wallpaper rendering service was not modified.
 
-Pony Chaos 1.0.13 changes retained:
-- Main screen: the "Открыть системный список обоев" fallback is shown on all devices, not only Xiaomi-family devices.
-- Xiaomi/Redmi/POCO devices retain the additional HyperOS-specific help hint.
-- Pony Star Defender remains an offline vertical bullet-hell shoot-'em-up implemented with Android Canvas and a Handler game loop.
-
-Pony Chaos 1.0.14 changes:
-- Added 14 new pony GIF animations: 121.gif through 134.gif.
-- Pony collection now contains 134 GIF animations.
-- CI installs Pillow and runs tools/build_pony_sheets.py before building.
-- CI commits generated PNG sprite strips and updated animations.json to this feature branch so the complete project archive contains the generated cache.
-- Wallpaper renderer and PonyWallpaperService.kt are intentionally unchanged.
+Pony Chaos 1.0.15 changes:
+- Portau: after a normal card is played, both the player and bot draw one replacement card.
+- When a played card captures a joker, the captured joker itself replaces the played card in the hand; no extra card is drawn.
+- Any hand card can be exchanged for 1 point, without the previous four-exchanges-per-game limit.
+- Cards received through an exchange cannot be exchanged again during that same turn.
+- When a player or bot has no legal move, a complete hand replacement remains free, costs no points, and skips that turn.
+- Bot can use point-based single-card exchanges before falling back to the free full-hand replacement.
 
 Version:
-- versionCode 30
-- versionName 1.0.14
+- versionCode 31
+- versionName 1.0.15
 
 Validation status:
 - Source changes are on branch feature/1.0.12-games; main was not changed.
-- Native ABI packaging remains unrestricted: armeabi-v7a, arm64-v8a, and x86_64 are retained.
-- Minimum Android version remains Android 9 (API 28).
-- GitHub Actions run #27 completed successfully for 1.0.14; clean assembleDebug passed.
-- APK and full project ZIP artifacts were uploaded successfully. User confirmed the installed app starts and works; exhaustive FPS/game testing across all supported device models remains outstanding.
+- GitHub Actions build for 1.0.15 is triggered by this update and must complete successfully before distributing the APK.
+- The last confirmed build was 1.0.14; physical game tests on all device models remain outstanding.
 - PonyWallpaperService.kt was not modified; the stable Handler renderer remains intact.
 
 Important distribution note:
