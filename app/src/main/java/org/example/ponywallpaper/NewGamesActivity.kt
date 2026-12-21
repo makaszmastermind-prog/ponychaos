@@ -785,7 +785,7 @@ class ChessActivity : Activity() {
             if (serial != gameSerial || isFinishing) return@launch
             thinking = false
             if (result.isNullOrBlank() || result == "(none)") {
-                status.text = "Не удалось получить ответ Stockfish. Проверь сборку приложения и начни новую партию."
+                status.text = "Stockfish не ответил. Проверь наличие встроенного движка и начни новую партию."
                 gameFinished = true
                 chessBoard.setPosition(board, null, emptyList())
                 return@launch
