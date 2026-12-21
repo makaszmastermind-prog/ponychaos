@@ -911,7 +911,7 @@ private class ChessBoardView(
             val square = Square.squareAt(rank * 8 + file)
             val rect = RectF(left + file * cell, top + row * cell,
                 left + (file + 1) * cell, top + (row + 1) * cell)
-            paint.color = if ((rank + file) % 2 == 0) whiteSquare else darkSquare
+            paint.color = if ((rank + file) % 2 == 0) darkSquare else whiteSquare
             canvas.drawRect(rect, paint)
             if (square == selected) {
                 paint.color = Color.argb(110, 255, 215, 0)
