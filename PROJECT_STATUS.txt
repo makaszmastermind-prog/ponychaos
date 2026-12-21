@@ -29,8 +29,8 @@ Version:
 
 Validation status:
 - Source changes are on branch feature/1.0.12-games; main was not changed.
-- GitHub Actions Android debug build workflow has been added for this branch.
-- Full Android Gradle build and device testing are still pending; do not treat this feature branch as a released APK.
+- GitHub Actions Android debug build workflow has been added for this branch; it also exports a ZIP archive of the complete project.
+- Full Android Gradle Debug build completed successfully via GitHub Actions run #10; APK artifact was generated and verified as a ZIP containing app-debug.apk. Physical-device testing is still pending.
 - PonyWallpaperService.kt was not modified; the stable Handler renderer remains intact.
 
 Important distribution note:
