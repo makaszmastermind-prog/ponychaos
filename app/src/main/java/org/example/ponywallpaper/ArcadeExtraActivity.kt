@@ -188,7 +188,11 @@ private class FlappyPegasusView(context: Context) : ArcadeView(context) {
         score = 0
         birdY = height * 0.45f
         birdVelocity = 0f
-        val initialCenter = (height * 0.46f).coerceIn(safeGapMargin, (height - groundHeight - safeGapMargin).coerceAtLeast(safeGapMargin))\n        pipes.add(Pipe(width * 0.78f, initialCenter))
+        val initialCenter = (height * 0.46f).coerceIn(
+            safeGapMargin,
+            (height - groundHeight - safeGapMargin).coerceAtLeast(safeGapMargin)
+        )
+        pipes.add(Pipe(width * 0.78f, initialCenter))
         started = false
         gameOver = false
         lastFrame = SystemClock.uptimeMillis()
