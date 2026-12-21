@@ -222,7 +222,7 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(22), dp(8), dp(8))
         }, matchWrap())
 
-        content.addView(makeText("Версия 1.0.15", 12f, centered = true).apply {
+        content.addView(makeText("Версия 1.0.16", 12f, centered = true).apply {
             setTextColor(Color.rgb(130, 145, 155))
         }, matchWrap())
 
