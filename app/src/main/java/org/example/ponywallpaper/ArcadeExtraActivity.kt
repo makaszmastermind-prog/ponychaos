@@ -587,7 +587,8 @@ private class PonyJumpView(context: Context) : ArcadeView(context) {
                 val next = Platform(x, currentTop, platformWidth)
                 platforms.add(next)
                 topPlatform = next
-            }        }
+            }
+        }
         platforms.removeAll { it.y > height + d(40f) }
         if (playerY - playerSize / 2f > height + d(30f)) gameOver = true
     }
