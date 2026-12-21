@@ -185,16 +185,17 @@ class MainActivity : Activity() {
         }
         content.addView(previewButton, matchWrap())
 
+        content.addView(makeText(
+            "Если предпросмотр не открылся или Pony Chaos не появился в нём, попробуйте выбрать обои через системный список.",
+            12f,
+            centered = true
+        ).apply { setPadding(dp(6), dp(8), dp(6), dp(4)) }, matchWrap())
+        content.addView(makeActionButton("Открыть системный список обоев", primary = false).apply {
+            setOnClickListener { openSystemWallpaperChooser() }
+        }, matchWrap().apply { topMargin = dp(4) })
+
         if (isXiaomiFamilyDevice()) {
-            content.addView(makeText(
-                "Если HyperOS не откроет предпросмотр, можно перейти к системному списку и выбрать Pony Chaos вручную.",
-                12f,
-                centered = true
-            ).apply { setPadding(dp(6), dp(8), dp(6), dp(4)) }, matchWrap())
-            content.addView(makeActionButton("Открыть системный список обоев", primary = false).apply {
-                setOnClickListener { openSystemWallpaperChooser() }
-            }, matchWrap().apply { topMargin = dp(4) })
-            content.addView(makeText("Почему это может происходить?", 12f, centered = true).apply {
+            content.addView(makeText("Почему это может происходить на Xiaomi / HyperOS?", 12f, centered = true).apply {
                 setTextColor(Color.rgb(38, 112, 132))
                 setPadding(dp(4), dp(5), dp(4), dp(5))
                 setOnClickListener { showXiaomiPreviewHelp() }
