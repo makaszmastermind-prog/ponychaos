@@ -14,9 +14,6 @@ android {
         versionCode = 28
         versionName = "1.0.12"
 
-        ndk {
-            abiFilters += listOf("arm64-v8a")
-        }
     }
 
     compileOptions {
