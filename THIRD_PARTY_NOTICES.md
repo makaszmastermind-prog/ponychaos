@@ -2,11 +2,11 @@
 
 This update introduces the following open-source components:
 
-## Stockfish Multiplatform Lite 0.2.0
+## Stockfish Multiplatform Lite 0.1.0
 
-- Maven coordinate: `fr.axl-lvy:stockfish-multiplatform-lite:0.2.0`
+- Maven coordinate: `fr.axl-lvy:stockfish-multiplatform-lite:0.1.0`
 - License: GNU General Public License, version 3 (GPL-3.0).
-- Source code: https://github.com/Axl-Lvy/Stockfish-Multiplatform/tree/v0.2.0
+- Source code: https://github.com/Axl-Lvy/Stockfish-Multiplatform/tree/v0.1.0
 - Upstream chess engine: Stockfish 18, https://github.com/official-stockfish/Stockfish
 - The Lite artifact includes its small NNUE network and runs locally on Android; it does not download the engine or network during a chess game.
 - The full GPL-3.0 license text is bundled at `app/src/main/assets/licenses/STOCKFISH-GPL-3.0.txt`.
