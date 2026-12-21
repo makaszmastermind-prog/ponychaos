@@ -1,41 +1,37 @@
-Pony Chaos 1.0.11 — Xiaomi/HyperOS live-wallpaper preview fallback.
+Pony Chaos 1.0.12 — mini-game update (feature branch)
 
-Included:
+Preserved from 1.0.11:
 - Existing 120+ pony GIF animations with prebuilt PNG sprite strips.
 - Stable Handler-based wallpaper frame scheduling retained from version 0.3.2.1.
 - Launcher icon based on the user-supplied Chrysalis image.
 - Main page with "Установить обои", settings, and offline games.
-- Main install button opens the system live-wallpaper chooser; preview is inside Settings
-  and saves valid settings before opening the system preview screen.
-- Existing 2048 and Minesweeper games retained.
-- Checkers now defaults to an AI opponent using alpha-beta search and supports a two-player toggle.
-- Tic-tac-toe now defaults to an optimal minimax opponent and supports a two-player toggle.
-- Portau opponent hand is shown face-down; played bot cards remain visible on the shared board,
-  but their suit is concealed.
-- UNO and Portau activities request landscape orientation.
-- Flappy Pegasus uses the existing 111.gif with a horizontal flip at draw time.
-- Crane Tower stacking arcade: drop swinging blocks and maintain overlap.
-- Pony Jump vertical platform arcade uses existing pony31.gif.
-- New arcade screens use Android Canvas and local assets only; no internet or ads.
-- Existing background photo picker, background options, firework settings, and diagnostics retained.
-- PonyWallpaperService and its stable Handler.postAtTime renderer were not modified.
+- Main install button opens the system live-wallpaper chooser; preview is inside Settings.
+- Existing 2048, Checkers, Minesweeper, Tic-Tac-Toe, UNO, and Portau games retained.
+- Existing background photo picker, background options, firework settings, diagnostics, tower stacker, and Pony Jump retained.
+- UNO and Portau activities continue to request landscape orientation.
+- Wallpaper rendering service was not modified.
+
+Pony Chaos 1.0.12 changes:
+- Portau: the player sees all four opponent cards face-up, including rank and suit.
+- Portau: opponent cards placed on the shared board also show their actual rank and suit.
+- Portau rules and turn mechanics are unchanged.
+- Flappy Pegasus: larger safe gap, reduced pipe speed, clamped gap positions, and bounded vertical movement between consecutive gaps.
+- Snake: new offline game with four on-screen arrow buttons at the bottom, growth, points, persistent high score, pause, and restart.
+- Tetris: new offline game with piece rotation, left/right movement, soft drop, hard drop, line clears, score/level/high score, pause, and restart.
+- Chess: new offline board against bundled Stockfish Lite, using Chesslib for legal moves and game rules.
+- Chess: Stockfish Lite runs locally; no runtime engine/network download is used by this dependency.
+- Chess: third-party open-source license text is bundled in app assets and accessible from the chess screen.
+- Third-party sources and license details are documented in THIRD_PARTY_NOTICES.md.
 
 Version:
-- versionCode 27
-- versionName 1.0.11
+- versionCode 28
+- versionName 1.0.12
 
-Validation:
-- GamesActivity.kt, CardGamesActivity.kt and ArcadeExtraActivity.kt compiled with Kotlin
-  against lightweight Android API stubs; no Kotlin compilation errors.
-- AndroidManifest.xml parsed successfully and declarations were checked.
-- Full Android Gradle build not run in this environment because the Android SDK and a
-  complete Gradle distribution are unavailable. Run `./gradlew.bat clean assembleDebug`
-  in Android Studio/Windows before installing or releasing.
+Validation status:
+- Source changes are on branch feature/1.0.12-games; main was not changed.
+- GitHub Actions Android debug build workflow has been added for this branch.
+- Full Android Gradle build and device testing are still pending; do not treat this feature branch as a released APK.
+- PonyWallpaperService.kt was not modified; the stable Handler renderer remains intact.
 
-
-1.0.11 preview compatibility update:
-- Keeps ACTION_CHANGE_LIVE_WALLPAPER as the primary direct preview path.
-- Adds a Xiaomi/Redmi/POCO/HyperOS help hint and a visible manual system-chooser fallback.
-- Adds the same fallback and explanation in Settings for all devices.
-- Does not claim that a user-accessible permission toggle exists; Xiaomi documents this as a vendor-controlled Dynamic Wallpaper Service permission.
-- Wallpaper rendering service was not modified.
+Important distribution note:
+- Stockfish Multiplatform Lite is GPL-3.0. Before publishing an APK with this engine, review THIRD_PARTY_NOTICES.md and make sure distribution complies with the GPL source and licensing requirements.
