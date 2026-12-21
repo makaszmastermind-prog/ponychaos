@@ -49,6 +49,9 @@ class SnakeActivity : Activity() {
         root.addView(scoreLabel, fullWrap().apply { bottomMargin = dp(6) })
 
         board = SnakeBoardView(this) { score, record, finished ->
+            if (record > prefs.getInt("snake_record", 0)) {
+                prefs.edit().putInt("snake_record", record).apply()
+            }
             scoreLabel.text = "Очки: " + score + "   Рекорд: " + record +
                 if (finished) "   ·   Игра окончена" else ""
         }
@@ -98,7 +101,7 @@ class SnakeActivity : Activity() {
         })
         root.addView(actions, fullWrap())
         setContentView(root)
-        board.newGame()
+        board.post { board.newGame() }
     }
 
     override fun onPause() {
@@ -344,6 +347,9 @@ class TetrisActivity : Activity() {
         status = gameLabel("", 16f, Color.rgb(35, 54, 68), true)
         root.addView(status, fullWrap().apply { bottomMargin = dp(6) })
         game = TetrisBoardView(this) { score, level, record, over ->
+            if (record > prefs.getInt("tetris_record", 0)) {
+                prefs.edit().putInt("tetris_record", record).apply()
+            }
             status.text = "Очки: " + score + "   Уровень: " + level + "   Рекорд: " + record +
                 if (over) "   ·   Игра окончена" else ""
         }
@@ -382,7 +388,7 @@ class TetrisActivity : Activity() {
             pauseButton.text = "Пауза"
         }, fullWrap().apply { topMargin = dp(6) })
         setContentView(root)
-        game.newGame()
+        game.post { game.newGame() }
     }
 
     override fun onPause() {
@@ -938,7 +944,7 @@ private fun Activity.gameHeader(title: String): LinearLayout = LinearLayout(this
         gravity = Gravity.CENTER
     }
     addView(heading, LinearLayout.LayoutParams(0, gameDp(48), 1f))
-    addView(View(this@gameHeader.context), LinearLayout.LayoutParams(gameDp(82), gameDp(48)))
+    addView(View(this@gameHeader), LinearLayout.LayoutParams(gameDp(82), gameDp(48)))
 }
 
 private fun Activity.gameLabel(
