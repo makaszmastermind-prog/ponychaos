@@ -27,6 +27,24 @@
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
 
         <activity
+            android:name=".SnakeActivity"
+            android:exported="false"
+            android:label="Змейка — Pony Chaos"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+        <activity
+            android:name=".TetrisActivity"
+            android:exported="false"
+            android:label="Тетрис — Pony Chaos"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+        <activity
+            android:name=".ChessActivity"
+            android:exported="false"
+            android:label="Шахматы — Pony Chaos"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+        <activity
             android:name=".ArcadeExtraActivity"
             android:exported="false"
             android:label="Аркады — Pony Chaos"
