@@ -32,8 +32,9 @@ Validation status:
 - Source changes are on branch feature/1.0.12-games; main was not changed.
 - Native ABI packaging is unrestricted: armeabi-v7a, arm64-v8a, and x86_64 are retained.
 - Minimum Android version remains Android 9 (API 28).
-- GitHub Actions run #16 completed successfully for the universal system-wallpaper fallback change.
-- The 1.0.13 Android Gradle Debug build including Pony Star Defender is pending verification; physical-device testing is still pending.
+- GitHub Actions run #22 completed successfully for version 1.0.13; both the Debug APK and complete project ZIP were uploaded.
+- The generated APK includes armeabi-v7a, arm64-v8a, and x86_64 native libraries.
+- Physical-device testing of Pony Star Defender and the other mini-games is still pending.
 - PonyWallpaperService.kt was not modified; the stable Handler renderer remains intact.
 
 Important distribution note:
