@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - feature/1.0.12-games
+    paths-ignore:
+      - PROJECT_STATUS.txt
   workflow_dispatch:
 
 permissions:
@@ -45,5 +47,16 @@ jobs:
         with:
           name: pony-chaos-1.0.12-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Archive complete Android project
+        run: git archive --format=zip --output pony-chaos-1.0.12-project.zip HEAD
+
+      - name: Upload complete project ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: pony-chaos-1.0.12-project
+          path: pony-chaos-1.0.12-project.zip
           if-no-files-found: error
           retention-days: 14
