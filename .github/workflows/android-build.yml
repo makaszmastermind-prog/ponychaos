@@ -21,6 +21,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Read app version
+        id: app_version
+        run: |
+          VERSION_NAME="$(sed -n 's/.*versionName = "\\([^"]*\\)".*/\\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$VERSION_NAME" ]; then
+            echo "Could not read versionName from app/build.gradle.kts" >&2
+            exit 1
+          fi
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -38,7 +48,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add app/src/main/assets/ponies_cache
-            git commit -m "Generate sprite sheets for Pony Chaos 1.0.14"
+            git commit -m "Generate sprite sheets for Pony Chaos ${{ steps.app_version.outputs.version_name }}"
             git fetch origin "$GITHUB_REF_NAME"
             git rebase "origin/$GITHUB_REF_NAME"
             git push origin "HEAD:$GITHUB_REF_NAME"
@@ -72,18 +82,18 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: pony-chaos-1.0.14-debug
+          name: pony-chaos-${{ steps.app_version.outputs.version_name }}-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
 
       - name: Archive complete Android project
-        run: git archive --format=zip --output pony-chaos-1.0.14-project.zip HEAD
+        run: git archive --format=zip --output pony-chaos-${{ steps.app_version.outputs.version_name }}-project.zip HEAD
 
       - name: Upload complete project ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: pony-chaos-1.0.14-project
-          path: pony-chaos-1.0.14-project.zip
+          name: pony-chaos-${{ steps.app_version.outputs.version_name }}-project
+          path: pony-chaos-${{ steps.app_version.outputs.version_name }}-project.zip
           if-no-files-found: error
           retention-days: 14
