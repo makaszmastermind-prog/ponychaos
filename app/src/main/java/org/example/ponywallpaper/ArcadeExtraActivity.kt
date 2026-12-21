@@ -160,7 +160,22 @@ private class FlappyPegasusView(context: Context) : ArcadeView(context) {
     private val birdX get() = width * 0.27f
     private val birdSize get() = d(76f)
     private val pipeWidth get() = d(62f)
-    private val pipeGap get() = d(164f)
+    private val pipeGap get() = min(d(190f), (height - groundHeight - d(150f)).coerceAtLeast(d(132f)))
+    private val safeGapMargin get() = pipeGap / 2f + d(42f)
+
+    /** Keep each new opening close enough to the previous one to remain reachable. */
+    private fun nextGapCenter(previousCenter: Float): Float {
+        val minCenter = safeGapMargin
+        val maxCenter = (height - groundHeight - safeGapMargin).coerceAtLeast(minCenter)
+        val maxStep = min(d(108f), max(d(58f), width * 0.24f))
+        val low = max(minCenter, previousCenter - maxStep)
+        val high = min(maxCenter, previousCenter + maxStep)
+        return if (low <= high) {
+            low + Random.nextFloat() * (high - low)
+        } else {
+            ((minCenter + maxCenter) / 2f).coerceIn(minCenter, maxCenter)
+        }
+    }
     private val groundHeight get() = d(42f)
 
 
@@ -173,7 +188,7 @@ private class FlappyPegasusView(context: Context) : ArcadeView(context) {
         score = 0
         birdY = height * 0.45f
         birdVelocity = 0f
-        pipes.add(Pipe(width * 0.78f, height * 0.46f))
+        val initialCenter = (height * 0.46f).coerceIn(safeGapMargin, (height - groundHeight - safeGapMargin).coerceAtLeast(safeGapMargin))\n        pipes.add(Pipe(width * 0.78f, initialCenter))
         started = false
         gameOver = false
         lastFrame = SystemClock.uptimeMillis()
@@ -245,13 +260,11 @@ private class FlappyPegasusView(context: Context) : ArcadeView(context) {
         birdVelocity += gravity * dt
         birdY += birdVelocity * dt
 
-        val speed = d(210f)
+        val speed = d(180f)
         for (pipe in pipes) pipe.x -= speed * dt
         if (pipes.isEmpty() || pipes.last().x < width * 0.48f) {
-            val minGap = d(115f)
-            val maxGap = max(minGap, height - groundHeight - d(110f))
-            val gapY = Random.nextFloat() * (maxGap - minGap) + minGap
-            pipes.add(Pipe(width + d(20f), gapY))
+            val previousCenter = pipes.lastOrNull()?.gapCenter ?: birdY
+            pipes.add(Pipe(width + d(20f), nextGapCenter(previousCenter)))
         }
         pipes.removeAll { it.x + pipeWidth < -d(10f) }
 
