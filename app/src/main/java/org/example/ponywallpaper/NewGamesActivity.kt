@@ -30,6 +30,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
@@ -679,6 +681,8 @@ class ChessActivity : Activity() {
     private lateinit var newGameButton: TextView
     private val board = Board()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    // Stockfish is a shared native engine; serialize searches across rapid restarts.
+    private val engineMutex = Mutex()
     private var selectedFrom: Square? = null
     private var allowedMoves: List<Move> = emptyList()
     private var thinking = false
@@ -771,13 +775,15 @@ class ChessActivity : Activity() {
         scope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
-                    val engine = getStockfish()
-                    engine.setOption("Threads", "2")
-                    engine.setOption("Hash", "64")
-                    engine.setOption("Skill Level", "20")
-                    engine.setOption("UCI_LimitStrength", "false")
-                    engine.setPosition(fen = fen)
-                    engine.search(moveTime = 2500L).bestMove
+                    engineMutex.withLock {
+                        val engine = getStockfish()
+                        engine.setOption("Threads", "2")
+                        engine.setOption("Hash", "64")
+                        engine.setOption("Skill Level", "20")
+                        engine.setOption("UCI_LimitStrength", "false")
+                        engine.setPosition(fen = fen)
+                        engine.search(moveTime = 2500L).bestMove
+                    }
                 }
             } catch (error: Exception) {
                 null
