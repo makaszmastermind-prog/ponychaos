@@ -166,7 +166,7 @@ class PortauActivity : CardGameBaseActivity() {
         }
         root.addView(scoreLine, matchWrap())
 
-        root.addView(label("Рука соперника · карты закрыты", 13f, CardGamePalette.ink, true).apply {
+        root.addView(label("Рука соперника · все четыре карты открыты", 13f, CardGamePalette.ink, true).apply {
             setPadding(0, dp(2), 0, dp(3))
         }, matchWrap())
         opponentHandRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -214,7 +214,7 @@ class PortauActivity : CardGameBaseActivity() {
             render()
         }, matchWrap().apply { topMargin = dp(8) })
         root.addView(label(
-            "Рука соперника показана рубашкой вверх. На поле видны занятые слоты, но масть сыгранной соперником карты скрыта. Правила очков: 2 — нет двух соседних карт; 4 — расстояния разные; 7 — одинаковые. Джокер ставится в любой свободный слот. Подходящей картой можно забрать джокер без очков. До четырёх одиночных обменов за партию; новая карта недоступна для повторного обмена в том же ходу.",
+            "Все четыре карты соперника видны лицевой стороной. На поле также видны масти сыгранных карт. Правила очков: 2 — нет двух соседних карт; 4 — расстояния разные; 7 — одинаковые. Джокер ставится в любой свободный слот. Подходящей картой можно забрать джокер без очков. До четырёх одиночных обменов за партию; новая карта недоступна для повторного обмена в том же ходу.",
             12f, CardGamePalette.muted
         ).apply { setPadding(dp(2), dp(12), dp(2), dp(4)) }, matchWrap())
         show(root)
@@ -224,28 +224,28 @@ class PortauActivity : CardGameBaseActivity() {
         status.text = model.status
         scoreLine.text = "Ты: ${model.playerScore} · Соперник: ${model.botScore} (${model.botCardCount} карт) · Обмены: ${model.playerTradesLeft}/4"
         opponentHandRow.removeAllViews()
-        repeat(model.botCardCount) {
-            val cardBack = playingCard("✦", CardGamePalette.ink, Color.rgb(245, 220, 150), 48, 62, 18f) {}
-            cardBack.isClickable = false
-            cardBack.isFocusable = false
-            opponentHandRow.addView(cardBack)
+        model.botVisibleHand.forEach { card ->
+            val face = playingCard(
+                card.displayName(),
+                Color.WHITE,
+                card.foregroundColor(),
+                56, 70, 13f
+            ) {}
+            face.isClickable = false
+            face.isFocusable = false
+            opponentHandRow.addView(face)
         }
         boardRow.removeAllViews()
         for (slot in 0 until 13) {
             val placed = model.board[slot]
-            val labelText = when {
-                placed == null -> PortauCard.slotNames[slot]
-                placed.owner == 1 -> "${PortauCard.slotNames[slot]}\n◆"
-                else -> placed.card.displayName()
-            }
+            val labelText = placed?.card?.displayName() ?: PortauCard.slotNames[slot]
             val background = when {
                 placed == null -> CardGamePalette.neutral
                 placed.owner == 0 -> CardGamePalette.player
                 placed.owner == 1 -> CardGamePalette.opponent
                 else -> Color.WHITE
             }
-            val foreground = if (placed?.owner == 1) CardGamePalette.ink
-                else placed?.card?.foregroundColor() ?: CardGamePalette.ink
+            val foreground = placed?.card?.foregroundColor() ?: CardGamePalette.ink
             boardRow.addView(playingCard(labelText, background, foreground, 48, 76, 12f) {
                 val selected = selectedCardIndex
                 if (selected == null) {
@@ -333,6 +333,7 @@ private class PortauModel {
     private val botLockedCardIds = mutableSetOf<Int>()
     private var nextId = 1
     val botCardCount: Int get() = botHand.size
+    val botVisibleHand: List<PortauCard> get() = botHand.toList()
     var playerScore = 0
         private set
     var botScore = 0
