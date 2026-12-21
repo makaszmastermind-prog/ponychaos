@@ -23,7 +23,8 @@ Version:
 
 Validation status:
 - Source changes are on branch feature/1.0.12-games; main was not changed.
-- GitHub Actions build for 1.0.15 is triggered by this update and must complete successfully before distributing the APK.
+- GitHub Actions run #33 completed successfully for 1.0.15; clean assembleDebug passed and both APK / project ZIP artifacts uploaded. The workflow artifact labels were stale (1.0.14), but the archived build.gradle.kts confirms versionCode 31 and versionName 1.0.15.
+- A follow-up CI run validates the corrected dynamic artifact naming in .github/workflows/android-build.yml.
 - The last confirmed build was 1.0.14; physical game tests on all device models remain outstanding.
 - PonyWallpaperService.kt was not modified; the stable Handler renderer remains intact.
 
