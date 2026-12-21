@@ -122,7 +122,7 @@ class SnakeActivity : Activity() {
     }
 
     private fun directionButton(text: String, action: () -> Unit) =
-        gameButton(text, action, 23f)
+        gameButton(text, 23f, action)
     
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density + 0.5f).toInt()
