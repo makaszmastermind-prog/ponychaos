@@ -45,6 +45,12 @@
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
 
         <activity
+            android:name=".BulletHellActivity"
+            android:exported="false"
+            android:label="Pony Star Defender — Pony Chaos"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+        <activity
             android:name=".ArcadeExtraActivity"
             android:exported="false"
             android:label="Аркады — Pony Chaos"
