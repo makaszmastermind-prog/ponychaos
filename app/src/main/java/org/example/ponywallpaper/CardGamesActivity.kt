@@ -214,7 +214,7 @@ class PortauActivity : CardGameBaseActivity() {
             render()
         }, matchWrap().apply { topMargin = dp(8) })
         root.addView(label(
-            "Все четыре карты соперника видны лицевой стороной. На поле также видны масти сыгранных карт. Правила очков: 2 — нет двух соседних карт; 4 — расстояния разные; 7 — одинаковые. Джокер ставится в любой свободный слот. Подходящей картой можно забрать джокер без очков. До четырёх одиночных обменов за партию; новая карта недоступна для повторного обмена в том же ходу.",
+            "Все четыре карты соперника видны лицевой стороной. На поле также видны масти сыгранных карт. Правила очков: 2 — нет двух соседних карт; 4 — расстояния разные; 7 — одинаковые. Джокер ставится в любой свободный слот. Подходящей картой можно забрать джокер без очков. Обмен любой карты стоит 1 очко; за ход можно обменять несколько карт, но полученные карты нельзя обменивать повторно до следующего хода. Если нет доступных ходов, можно бесплатно сменить всю руку — это пропускает ход и не отнимает очки.",
             12f, CardGamePalette.muted
         ).apply { setPadding(dp(2), dp(12), dp(2), dp(4)) }, matchWrap())
         show(root)
@@ -222,7 +222,7 @@ class PortauActivity : CardGameBaseActivity() {
 
     private fun render() {
         status.text = model.status
-        scoreLine.text = "Ты: ${model.playerScore} · Соперник: ${model.botScore} (${model.botCardCount} карт) · Обмены: ${model.playerTradesLeft}/4"
+        scoreLine.text = "Ты: ${model.playerScore} · Соперник: ${model.botScore} (${model.botCardCount} карт)"
         opponentHandRow.removeAllViews()
         model.botVisibleHand.forEach { card ->
             val face = playingCard(
@@ -338,8 +338,6 @@ private class PortauModel {
         private set
     var botScore = 0
         private set
-    var playerTradesLeft = 4
-        private set
     var playerTurn = true
         private set
     var finished = false
@@ -357,7 +355,6 @@ private class PortauModel {
         nextId = 1
         playerScore = 0
         botScore = 0
-        playerTradesLeft = 4
         playerTurn = true
         finished = false
         drawPile.addAll(makeDeck().shuffled())
@@ -375,14 +372,16 @@ private class PortauModel {
 
     fun canTradePlayerCard(index: Int): Boolean {
         val card = playerHand.getOrNull(index) ?: return false
-        return playerTurn && !finished && playerScore >= 1 && playerTradesLeft > 0 && card.id !in playerLockedCardIds && (drawPile.isNotEmpty() || discardPile.isNotEmpty())
+        return playerTurn && !finished && playerScore >= 1 && card.id !in playerLockedCardIds && (drawPile.isNotEmpty() || discardPile.isNotEmpty())
     }
 
     fun tradePlayerCard(index: Int): Boolean {
         if (!canTradePlayerCard(index)) {
+            val card = playerHand.getOrNull(index)
             status = when {
+                !playerTurn || finished -> "Сейчас обмен недоступен."
                 playerScore < 1 -> "Не хватает очка для обмена."
-                playerTradesLeft <= 0 -> "Лимит одиночных обменов за партию исчерпан."
+                card != null && card.id in playerLockedCardIds -> "Полученную при обмене карту нельзя обменять повторно в этом ходу."
                 else -> "Эту карту нельзя обменять сейчас."
             }
             return false
@@ -397,7 +396,6 @@ private class PortauModel {
         playerScore -= 1
         playerHand.add(index.coerceAtMost(playerHand.size), replacement)
         playerLockedCardIds.add(replacement.id)
-        playerTradesLeft--
         status = "Карта заменена за 1 очко. Можно продолжать ход."
         return true
     }
@@ -411,8 +409,9 @@ private class PortauModel {
         playerHand.clear()
         repeat(4) { drawCard()?.let(playerHand::add) }
         playerLockedCardIds.clear()
+        botLockedCardIds.clear()
         playerTurn = false
-        status = "Рука заменена. Ты пропускаешь ход."
+        status = "Вся рука бесплатно заменена. Ты пропускаешь ход."
         return true
     }
 
@@ -439,21 +438,44 @@ private class PortauModel {
             playerScore += earned
             status = "Ты получил $earned очк."
         }
+        // После каждого сыгранного хода добираем карту, чтобы рука не уменьшалась.
+        drawCard()?.let(playerHand::add)
         finishOrPassToBot()
         return true
     }
 
     fun playBotTurn() {
         if (finished || playerTurn) return
-        val moves = legalMoves(botHand)
+
+        // Если ходов нет, бот может обменять старые карты по одной за 1 очко.
+        // Карты, полученные при таких обменах, блокируются до конца его хода.
+        var moves = legalMoves(botHand)
+        var exchangedCards = 0
+        while (moves.isEmpty() && botScore >= 1) {
+            val index = botHand.indices.firstOrNull { botHand[it].id !in botLockedCardIds } ?: break
+            val replacement = drawCard() ?: break
+            val oldCard = botHand.removeAt(index)
+            discardPile.add(oldCard)
+            botScore -= 1
+            botHand.add(index.coerceAtMost(botHand.size), replacement)
+            botLockedCardIds.add(replacement.id)
+            exchangedCards++
+            moves = legalMoves(botHand)
+        }
+
         if (moves.isEmpty()) {
+            // Полная замена руки бесплатна, но пропускает ход.
             discardPile.addAll(botHand)
             botHand.clear()
             repeat(4) { drawCard()?.let(botHand::add) }
             botLockedCardIds.clear()
-            playerTurn = true
             playerLockedCardIds.clear()
-            status = "Сопернику нечем ходить: он сменил руку и пропустил ход. Твой ход."
+            playerTurn = true
+            status = if (exchangedCards > 0) {
+                "Соперник потратил $exchangedCards очк. на обмен, но ходов всё равно не нашёл. Он бесплатно сменил всю руку и пропустил ход. Твой ход."
+            } else {
+                "Сопернику нечем ходить: он бесплатно сменил всю руку и пропустил ход. Твой ход."
+            }
             return
         }
 
@@ -473,6 +495,8 @@ private class PortauModel {
             botScore += earned
             status = "Соперник получил $earned очк."
         }
+        // Бот, как и игрок, добирает замену после сыгранной карты.
+        drawCard()?.let(botHand::add)
         finishOrPassToPlayer()
     }
 
@@ -504,6 +528,7 @@ private class PortauModel {
         } else {
             playerTurn = true
             playerLockedCardIds.clear()
+            botLockedCardIds.clear()
             status += " Твой ход."
         }
     }
