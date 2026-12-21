@@ -82,6 +82,16 @@ class GamesActivity : Activity() {
         page.addView(gameCard("Pony Jump", "Прыгай по платформам всё выше. Управление — касанием левой или правой стороны.") {
             openExtraArcade(ArcadeExtraActivity.GAME_JUMP)
         }, matchWrap().apply { bottomMargin = dp(10) })
+
+        page.addView(gameCard("Змейка", "Собирай еду, расти и ставь рекорды. Управление — четырьмя стрелками внизу экрана.") {
+            startActivity(Intent(this, SnakeActivity::class.java))
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("Тетрис", "Собирай линии, вращай фигуры и повышай уровень.") {
+            startActivity(Intent(this, TetrisActivity::class.java))
+        }, matchWrap().apply { bottomMargin = dp(10) })
+        page.addView(gameCard("Шахматы", "Сыграй белыми против очень сильного компьютера Stockfish. Работает офлайн.") {
+            startActivity(Intent(this, ChessActivity::class.java))
+        }, matchWrap().apply { bottomMargin = dp(10) })
         showPage(page)
     }
 
