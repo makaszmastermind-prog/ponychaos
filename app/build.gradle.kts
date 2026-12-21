@@ -24,3 +24,9 @@ android {
         jvmTarget = "17"
     }
 }
+
+dependencies {
+    implementation("com.github.bhlangonijr:chesslib:1.3.7")
+    implementation("fr.axl-lvy:stockfish-multiplatform-lite:0.2.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+}
