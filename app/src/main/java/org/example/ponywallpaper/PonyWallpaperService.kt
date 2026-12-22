@@ -279,6 +279,9 @@ class PonyWallpaperService : WallpaperService() {
         private var panoramaCacheHeight = 0
         private var panoramaCacheUnavailable = false
         private val panoramaBlitPaint = Paint()
+        // Reused rectangles for viewport-only blits from the mirrored panorama pair.
+        private val panoramaPairSourceRect = Rect()
+        private val panoramaPairDestinationRect = RectF()
         private var ponySprites: List<PonySprite> = emptyList()
         private var ponySlots: List<PonySlot> = emptyList()
         // Retain the full current selection pool across orientation changes. A narrower
@@ -1643,19 +1646,50 @@ class PonyWallpaperService : WallpaperService() {
 
                 val panoramaStartedNs = SystemClock.elapsedRealtimeNanos()
                 if (panorama != null) {
-                    // The cache already has the exact output dimensions, so use 1:1
-                    // bitmap blits. Let the canvas clip off-screen pixels instead of
-                    // constructing source/destination rectangles for each visible slice.
-                    val pairWidth = panorama.width.toFloat()
-                    var destinationLeft = -offset
+                    // Draw only the portion of the mirrored pair visible in the viewport.
+                    // This avoids per-frame Canvas mirror transforms and avoids submitting
+                    // the off-screen half of the oversized cache bitmap.
+                    val pairWidth = panorama.width
+                    val pairHeight = panorama.height
+                    val sourceStart = if (offset == 0f) 0f else loopWidth - offset
+                    val sourceStartInt = kotlin.math.floor(sourceStart).toInt().coerceIn(0, pairWidth - 1)
+                    val subPixelOffset = sourceStart - sourceStartInt
+                    val firstSourceWidth = pairWidth - sourceStartInt
+
+                    panoramaPairSourceRect.set(sourceStartInt, 0, pairWidth, pairHeight)
+                    panoramaPairDestinationRect.set(
+                        -subPixelOffset,
+                        top,
+                        firstSourceWidth.toFloat() - subPixelOffset,
+                        groundY
+                    )
+                    canvas.drawBitmap(
+                        panorama,
+                        panoramaPairSourceRect,
+                        panoramaPairDestinationRect,
+                        panoramaBlitPaint
+                    )
+
+                    var destinationLeft = firstSourceWidth.toFloat() - subPixelOffset
                     while (destinationLeft < width) {
-                        canvas.drawBitmap(
-                            panorama,
+                        val remainingVisibleWidth = width - destinationLeft
+                        val sourceWidth = kotlin.math.ceil(remainingVisibleWidth.toDouble())
+                            .toInt()
+                            .coerceIn(1, pairWidth)
+                        panoramaPairSourceRect.set(0, 0, sourceWidth, pairHeight)
+                        panoramaPairDestinationRect.set(
                             destinationLeft,
                             top,
+                            destinationLeft + sourceWidth,
+                            groundY
+                        )
+                        canvas.drawBitmap(
+                            panorama,
+                            panoramaPairSourceRect,
+                            panoramaPairDestinationRect,
                             panoramaBlitPaint
                         )
-                        destinationLeft += pairWidth
+                        destinationLeft += sourceWidth
                     }
                 } else {
                     // Direct renderer fallback keeps its established overlap and mirroring.
@@ -1781,10 +1815,17 @@ class PonyWallpaperService : WallpaperService() {
 
             val startedNs = SystemClock.elapsedRealtimeNanos()
             return try {
+                // The built-in panorama is flattened to an opaque bitmap below.
+                // RGB_565 halves its memory footprint and per-frame pixel bandwidth.
+                val cacheConfig = if (flattenToOpaque) {
+                    Bitmap.Config.RGB_565
+                } else {
+                    Bitmap.Config.ARGB_8888
+                }
                 val prepared = Bitmap.createBitmap(
                     pairWidth.toInt(),
                     targetHeight,
-                    Bitmap.Config.ARGB_8888
+                    cacheConfig
                 ).apply { density = Bitmap.DENSITY_NONE }
                 val pairCanvas = Canvas(prepared)
                 val baseColor = bitmap.getPixel(bitmap.width / 2, 0)
@@ -1818,7 +1859,7 @@ class PonyWallpaperService : WallpaperService() {
                 Log.i(
                     TAG,
                     "Viewport panorama pair ready: ${pairWidth}x${targetHeight}, " +
-                        "config=ARGB_8888, opaque=${flattenToOpaque}, prepared in " +
+                        "config=${prepared.config}, opaque=${flattenToOpaque}, prepared in " +
                         "${(SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000f} ms"
                 )
                 prepared
