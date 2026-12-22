@@ -1,4 +1,4 @@
-name: Pony Chaos Android Emulator Benchmark
+name: Pony Chaos Multi-Version Android Emulator Benchmark
 
 on:
   workflow_dispatch:
@@ -6,9 +6,6 @@ on:
     branches:
       - fix/miui-wallpaper-process
     paths:
-      - "app/src/main/java/org/example/ponywallpaper/PonyWallpaperService.kt"
-      - "app/build.gradle.kts"
-      - "tools/build_pony_sheets.py"
       - "tools/benchmark_wallpaper_emulator.py"
       - ".github/workflows/android-emulator-benchmark.yml"
 
@@ -17,19 +14,39 @@ permissions:
 
 jobs:
   emulator-benchmark:
-    name: Build, run live wallpaper, collect renderer stats
+    name: Benchmark Pony Chaos ${{ matrix.version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - version: "1.0.28"
+            ref: "7dabd3e55ad5003712dd666d98cfba597fe52132"
+          - version: "1.0.29"
+            ref: "12dc3038cf427987d5d1cdd585f70a72bdfe611f"
+          - version: "1.0.30"
+            ref: "4865c88f8d82bd7d8552a2842316395c4f019ae9"
+          - version: "1.0.31"
+            ref: "296fbbe343e25c35b67bae3f3f60eed5dab6bde5"
     steps:
-      - name: Checkout source
+      - name: Checkout app version
         uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+      - name: Checkout current benchmark harness
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: benchmark-harness
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install sprite-cache dependency
         run: python -m pip install --disable-pip-version-check Pillow
-      - name: Generate PNG sprite sheets
+      - name: Generate PNG sprite sheets for this version
         run: python tools/build_pony_sheets.py
       - name: Set up Java 17
         uses: actions/setup-java@v5
@@ -47,14 +64,14 @@ jobs:
         with:
           gradle-version: "8.13"
           cache-provider: basic
-      - name: Build debug APK
+      - name: Build this version's debug APK
         run: gradle --no-daemon clean assembleDebug
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run Pony Chaos on Android 15 emulator
+      - name: Run version ${{ matrix.version }} on Android 15 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -66,18 +83,19 @@ jobs:
           heap-size: 512M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
-          script: python tools/benchmark_wallpaper_emulator.py --apk app/build/outputs/apk/debug/app-debug.apk
-      - name: Add benchmark summary to workflow
+          script: python benchmark-harness/tools/benchmark_wallpaper_emulator.py --apk app/build/outputs/apk/debug/app-debug.apk
+      - name: Add benchmark summary
         if: always()
         run: |
+          echo "## Pony Chaos ${{ matrix.version }}" >> "$GITHUB_STEP_SUMMARY"
           if [ -f emulator-benchmark/summary.md ]; then
             cat emulator-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Upload emulator diagnostics
+      - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pony-chaos-emulator-benchmark
+          name: pony-chaos-emulator-${{ matrix.version }}
           path: emulator-benchmark/
           if-no-files-found: warn
           retention-days: 14
