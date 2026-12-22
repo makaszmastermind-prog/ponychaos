@@ -13,8 +13,6 @@ import android.graphics.LinearGradient
 import android.graphics.Movie
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -281,10 +279,6 @@ class PonyWallpaperService : WallpaperService() {
         private var panoramaCacheHeight = 0
         private var panoramaCacheUnavailable = false
         private val panoramaBlitPaint = Paint()
-        // Opaque panoramas do not need SRC_OVER alpha blending on every pixel.
-        private val panoramaOpaqueBlitPaint = Paint().apply {
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
-        }
         // Reused rectangles for viewport-only blits from the mirrored panorama pair.
         private val panoramaPairSourceRect = Rect()
         private val panoramaPairDestinationRect = RectF()
@@ -1652,13 +1646,6 @@ class PonyWallpaperService : WallpaperService() {
 
                 val panoramaStartedNs = SystemClock.elapsedRealtimeNanos()
                 if (panorama != null) {
-                    // SRC avoids per-pixel SRC_OVER blending only when the cached bitmap
-                    // is guaranteed opaque. Transparent fallback caches keep SRC_OVER.
-                    val panoramaPaint = if (panorama.hasAlpha()) {
-                        panoramaBlitPaint
-                    } else {
-                        panoramaOpaqueBlitPaint
-                    }
                     // Draw only the portion of the mirrored pair visible in the viewport.
                     // This avoids per-frame Canvas mirror transforms and avoids submitting
                     // the off-screen half of the oversized cache bitmap.
@@ -1680,7 +1667,7 @@ class PonyWallpaperService : WallpaperService() {
                         panorama,
                         panoramaPairSourceRect,
                         panoramaPairDestinationRect,
-                        panoramaPaint
+                        panoramaBlitPaint
                     )
 
                     var destinationLeft = firstSourceWidth.toFloat() - subPixelOffset
@@ -1700,7 +1687,7 @@ class PonyWallpaperService : WallpaperService() {
                             panorama,
                             panoramaPairSourceRect,
                             panoramaPairDestinationRect,
-                            panoramaPaint
+                            panoramaBlitPaint
                         )
                         destinationLeft += sourceWidth
                     }
@@ -2042,21 +2029,56 @@ class PonyWallpaperService : WallpaperService() {
             snowFillPath.reset()
             snowCrestPath.reset()
 
-            fun crestY(x: Float): Float {
-                val wave = (twoPi * (x - travel) / period) + phase
-                val broad = sin(wave.toDouble()).toFloat()
-                val small = sin((wave * 2.17f + phase * 0.61f).toDouble()).toFloat()
-                return groundY + baseOffset + amplitude * (broad * 0.78f + small * 0.22f)
-            }
+            // Compute each ridge's starting wave and one fixed-step rotation once.
+            // Subsequent vertices use the sine/cosine angle-addition recurrence instead
+            // of calling sin() twice for every point. The final shortened segment is
+            // evaluated directly so the contour still lands exactly on the screen edge.
+            val waveAtStart = (-twoPi * travel / period) + phase
+            val waveStep = twoPi * step / period
+            val smallWaveAtStart = waveAtStart * 2.17f + phase * 0.61f
+            val smallWaveStep = waveStep * 2.17f
+
+            var broadSin = sin(waveAtStart.toDouble()).toFloat()
+            var broadCos = cos(waveAtStart.toDouble()).toFloat()
+            var smallSin = sin(smallWaveAtStart.toDouble()).toFloat()
+            var smallCos = cos(smallWaveAtStart.toDouble()).toFloat()
+
+            val broadStepSin = sin(waveStep.toDouble()).toFloat()
+            val broadStepCos = cos(waveStep.toDouble()).toFloat()
+            val smallStepSin = sin(smallWaveStep.toDouble()).toFloat()
+            val smallStepCos = cos(smallWaveStep.toDouble()).toFloat()
+
+            fun currentY(): Float =
+                groundY + baseOffset + amplitude * (broadSin * 0.78f + smallSin * 0.22f)
 
             var x = 0f
-            var y = crestY(x)
+            var y = currentY()
             snowFillPath.moveTo(0f, y)
             snowCrestPath.moveTo(0f, y)
 
             while (x < width) {
-                x = (x + step).coerceAtMost(width)
-                y = crestY(x)
+                val nextX = x + step
+                if (nextX < width) {
+                    x = nextX
+
+                    val nextBroadSin = broadSin * broadStepCos + broadCos * broadStepSin
+                    val nextBroadCos = broadCos * broadStepCos - broadSin * broadStepSin
+                    broadSin = nextBroadSin
+                    broadCos = nextBroadCos
+
+                    val nextSmallSin = smallSin * smallStepCos + smallCos * smallStepSin
+                    val nextSmallCos = smallCos * smallStepCos - smallSin * smallStepSin
+                    smallSin = nextSmallSin
+                    smallCos = nextSmallCos
+                } else {
+                    x = width
+                    val finalWave = (twoPi * (x - travel) / period) + phase
+                    val finalSmallWave = finalWave * 2.17f + phase * 0.61f
+                    broadSin = sin(finalWave.toDouble()).toFloat()
+                    smallSin = sin(finalSmallWave.toDouble()).toFloat()
+                }
+
+                y = currentY()
                 snowFillPath.lineTo(x, y)
                 snowCrestPath.lineTo(x, y)
             }
