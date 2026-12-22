@@ -99,8 +99,11 @@ def main():
     parser.add_argument("--warmup-seconds",type=int,default=20)
     parser.add_argument("--measure-seconds",type=int,default=60)
     parser.add_argument("--sample-interval-seconds",type=int,default=4)
+    parser.add_argument("--output-dir",default="emulator-benchmark")
     args = parser.parse_args()
-    OUT.mkdir(exist_ok=True)
+    global OUT
+    OUT = Path(args.output_dir)
+    OUT.mkdir(parents=True,exist_ok=True)
     report = {"status":"starting","apk":args.apk,"device":{},"samples":[],"summary":{}}
     error = None
     try:
