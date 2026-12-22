@@ -253,6 +253,7 @@ class PonyWallpaperService : WallpaperService() {
         private var perfSceneDrawTotalMs = 0f
         private var perfPostTotalMs = 0f
         private var perfDroppedFrameCount = 0L
+        // Track the software-rendered layers separately to pinpoint the MIUI performance hotspot.
         private var perfBackgroundDrawTotalMs = 0f
         private var perfSnowDrawTotalMs = 0f
         private var perfPonyDrawTotalMs = 0f
