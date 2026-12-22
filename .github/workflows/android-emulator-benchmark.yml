@@ -1,4 +1,4 @@
-name: Pony Chaos Panorama Viewport Cache Benchmark
+name: Pony Chaos Direct Panorama Blit Benchmark
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   sequential-benchmark:
-    name: Compare panorama cache variants on one Pixel emulator
+    name: Compare 1.0.33 baseline with direct-blit candidate
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -28,23 +28,17 @@ jobs:
           ref: ${{ github.sha }}
           path: benchmark-harness
 
-      - name: Checkout Pony Chaos 1.0.28
+      - name: Checkout 1.0.33 baseline
         uses: actions/checkout@v5
         with:
-          ref: "7dabd3e55ad5003712dd666d98cfba597fe52132"
-          path: versions/1.0.28
+          ref: "e47f906cb41266376d28b5f5eddba912f50902a4"
+          path: versions/1.0.33
 
-      - name: Checkout Pony Chaos 1.0.31
-        uses: actions/checkout@v5
-        with:
-          ref: "296fbbe343e25c35b67bae3f3f60eed5dab6bde5"
-          path: versions/1.0.31
-
-      - name: Checkout Pony Chaos 1.0.33 candidate
+      - name: Checkout 1.0.34 candidate
         uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
-          path: versions/1.0.33
+          path: versions/1.0.34
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -60,7 +54,7 @@ jobs:
       - name: Generate sprite sheets
         shell: bash
         run: |
-          for version in 1.0.28 1.0.31 1.0.33; do
+          for version in 1.0.33 1.0.34; do
             echo "Generating sprites for $version"
             python "versions/$version/tools/build_pony_sheets.py"
           done
@@ -85,11 +79,11 @@ jobs:
           gradle-version: "8.13"
           cache-provider: basic
 
-      - name: Build baseline, current and viewport-cache APKs
+      - name: Build baseline and candidate APKs
         shell: bash
         run: |
           mkdir -p apks
-          for spec in "1.0.28:bench28" "1.0.31:bench31" "1.0.33:bench33"; do
+          for spec in "1.0.33:bench33" "1.0.34:bench34"; do
             IFS=: read -r version suffix <<< "$spec"
             gradle_file="versions/$version/app/build.gradle.kts"
             python -c "from pathlib import Path; p=Path('$gradle_file'); s=p.read_text(); old='applicationId = \"org.example.ponywallpaper\"'; new='applicationId = \"org.example.ponywallpaper.$suffix\"'; assert old in s, 'applicationId anchor missing in $version'; p.write_text(s.replace(old,new,1))"
@@ -105,7 +99,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run A/B/C/A sequence on one Android 15 Pixel 5 emulator
+      - name: Run A/B/A sequence on one Android 15 Pixel 5 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -117,7 +111,7 @@ jobs:
           heap-size: 512M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
-          script: python benchmark-harness/tools/benchmark_versions_sequential.py --version "1.0.28=org.example.ponywallpaper.bench28=apks/pony-chaos-1.0.28.apk" --version "1.0.31=org.example.ponywallpaper.bench31=apks/pony-chaos-1.0.31.apk" --version "1.0.33=org.example.ponywallpaper.bench33=apks/pony-chaos-1.0.33.apk" --version "1.0.28-repeat=org.example.ponywallpaper.bench28=apks/pony-chaos-1.0.28.apk"
+          script: python benchmark-harness/tools/benchmark_versions_sequential.py --version "1.0.33=org.example.ponywallpaper.bench33=apks/pony-chaos-1.0.33.apk" --version "1.0.34=org.example.ponywallpaper.bench34=apks/pony-chaos-1.0.34.apk" --version "1.0.33-repeat=org.example.ponywallpaper.bench33=apks/pony-chaos-1.0.33.apk"
 
       - name: Add sequential benchmark summary
         if: always()
@@ -126,11 +120,11 @@ jobs:
             cat emulator-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload viewport-cache benchmark diagnostics
+      - name: Upload direct-blit benchmark diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pony-chaos-viewport-cache-benchmark-${{ github.run_number }}
+          name: pony-chaos-direct-blit-benchmark-${{ github.run_number }}
           path: emulator-benchmark/
           if-no-files-found: warn
           retention-days: 14
