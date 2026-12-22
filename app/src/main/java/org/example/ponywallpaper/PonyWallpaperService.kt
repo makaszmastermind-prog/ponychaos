@@ -268,6 +268,13 @@ class PonyWallpaperService : WallpaperService() {
         private var lastSnowDrawMs = 0f
         private var lastPonyDrawMs = 0f
         private var lastFireworksDrawMs = 0f
+        private var snowStepCacheWidth = Float.NaN
+        private var snowStepCacheDensity = Float.NaN
+        private var snowPathStepPx = 0f
+        private val snowBroadStepSin = FloatArray(3)
+        private val snowBroadStepCos = FloatArray(3)
+        private val snowSmallStepSin = FloatArray(3)
+        private val snowSmallStepCos = FloatArray(3)
         private var animationManifest: JSONObject? = null
         private var backgroundBitmap: Bitmap? = null
         private var backgroundVisibleBottomPx = 0
@@ -1967,6 +1974,7 @@ class PonyWallpaperService : WallpaperService() {
 
             val density = layout.density
             val remainingHeight = height - groundY
+            ensureSnowStepCache(width, density)
 
             // The base fill guarantees that no empty/transparent band remains.
             canvas.drawRect(0f, groundY, width, height, snowBasePaint)
@@ -1978,6 +1986,7 @@ class PonyWallpaperService : WallpaperService() {
                 canvas = canvas, width = width, height = height, groundY = groundY,
                 elapsedMs = elapsedMs, density = density, remainingHeight = remainingHeight,
                 launcherPageShift = launcherPageShift,
+                layerIndex = 0,
                 baseFraction = 0.105f, amplitudeFraction = 0.050f,
                 wavelengthFraction = 0.92f, parallaxFactor = 0.13f, phase = 0.35f,
                 fillPaint = snowFarPaint, highlightPaint = snowFarHighlightPaint
@@ -1986,6 +1995,7 @@ class PonyWallpaperService : WallpaperService() {
                 canvas = canvas, width = width, height = height, groundY = groundY,
                 elapsedMs = elapsedMs, density = density, remainingHeight = remainingHeight,
                 launcherPageShift = launcherPageShift,
+                layerIndex = 1,
                 baseFraction = 0.405f, amplitudeFraction = 0.090f,
                 wavelengthFraction = 0.70f, parallaxFactor = 0.29f, phase = 2.15f,
                 fillPaint = snowMiddlePaint, highlightPaint = snowMiddleHighlightPaint
@@ -1994,10 +2004,33 @@ class PonyWallpaperService : WallpaperService() {
                 canvas = canvas, width = width, height = height, groundY = groundY,
                 elapsedMs = elapsedMs, density = density, remainingHeight = remainingHeight,
                 launcherPageShift = launcherPageShift,
+                layerIndex = 2,
                 baseFraction = 0.735f, amplitudeFraction = 0.105f,
                 wavelengthFraction = 0.52f, parallaxFactor = 0.47f, phase = 4.05f,
                 fillPaint = snowFrontPaint, highlightPaint = snowFrontHighlightPaint
             )
+        }
+
+        private fun ensureSnowStepCache(width: Float, density: Float) {
+            if (width == snowStepCacheWidth && density == snowStepCacheDensity) return
+
+            val twoPi = (2.0 * PI).toFloat()
+            val step = max(12f * density, 1f)
+            val wavelengths = floatArrayOf(0.92f, 0.70f, 0.52f)
+            for (index in wavelengths.indices) {
+                val period = max(width * wavelengths[index], 180f * density)
+                val waveStep = twoPi * step / period
+                val smallWaveStep = waveStep * 2.17f
+
+                snowBroadStepSin[index] = sin(waveStep.toDouble()).toFloat()
+                snowBroadStepCos[index] = cos(waveStep.toDouble()).toFloat()
+                snowSmallStepSin[index] = sin(smallWaveStep.toDouble()).toFloat()
+                snowSmallStepCos[index] = cos(smallWaveStep.toDouble()).toFloat()
+            }
+
+            snowPathStepPx = step
+            snowStepCacheWidth = width
+            snowStepCacheDensity = density
         }
 
         private fun drawSnowDriftLayer(
@@ -2009,6 +2042,7 @@ class PonyWallpaperService : WallpaperService() {
             density: Float,
             remainingHeight: Float,
             launcherPageShift: Float,
+            layerIndex: Int,
             baseFraction: Float,
             amplitudeFraction: Float,
             wavelengthFraction: Float,
@@ -2024,7 +2058,7 @@ class PonyWallpaperService : WallpaperService() {
                 launcherPageShift * parallaxFactor
             val twoPi = (2.0 * PI).toFloat()
             // Fewer path vertices reduce CPU work on large tablet surfaces; anti-aliasing keeps the contour smooth.
-            val step = max(12f * density, 1f)
+            val step = snowPathStepPx
 
             snowFillPath.reset()
             snowCrestPath.reset()
@@ -2034,19 +2068,17 @@ class PonyWallpaperService : WallpaperService() {
             // of calling sin() twice for every point. The final shortened segment is
             // evaluated directly so the contour still lands exactly on the screen edge.
             val waveAtStart = (-twoPi * travel / period) + phase
-            val waveStep = twoPi * step / period
             val smallWaveAtStart = waveAtStart * 2.17f + phase * 0.61f
-            val smallWaveStep = waveStep * 2.17f
 
             var broadSin = sin(waveAtStart.toDouble()).toFloat()
             var broadCos = cos(waveAtStart.toDouble()).toFloat()
             var smallSin = sin(smallWaveAtStart.toDouble()).toFloat()
             var smallCos = cos(smallWaveAtStart.toDouble()).toFloat()
 
-            val broadStepSin = sin(waveStep.toDouble()).toFloat()
-            val broadStepCos = cos(waveStep.toDouble()).toFloat()
-            val smallStepSin = sin(smallWaveStep.toDouble()).toFloat()
-            val smallStepCos = cos(smallWaveStep.toDouble()).toFloat()
+            val broadStepSin = snowBroadStepSin[layerIndex]
+            val broadStepCos = snowBroadStepCos[layerIndex]
+            val smallStepSin = snowSmallStepSin[layerIndex]
+            val smallStepCos = snowSmallStepCos[layerIndex]
 
             fun currentY(): Float =
                 groundY + baseOffset + amplitude * (broadSin * 0.78f + smallSin * 0.22f)
