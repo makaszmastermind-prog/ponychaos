@@ -1631,8 +1631,13 @@ class PonyWallpaperService : WallpaperService() {
                 // every frame. The sky gradient covers the area above the panorama,
                 // while drawSnowdrifts() paints an opaque base below groundY. Only
                 // the panorama strip needs this flat underlay for transparent pixels.
-                panoramaBasePaint.color = skyColorAtTop
-                canvas.drawRect(0f, top.coerceAtLeast(0f), width, groundY, panoramaBasePaint)
+                // A successfully flattened cache is already opaque, so it needs no
+                // per-frame underlay. Keep this fill only for alpha-preserving fallback
+                // paths (or for a cache whose base color is not opaque).
+                if (panorama == null || panorama.hasAlpha()) {
+                    panoramaBasePaint.color = skyColorAtTop
+                    canvas.drawRect(0f, top.coerceAtLeast(0f), width, groundY, panoramaBasePaint)
+                }
                 skyPaint.shader = skyGradient
                 canvas.drawRect(0f, 0f, width, top.coerceAtLeast(0f), skyPaint)
                 skyPaint.shader = null
@@ -1778,17 +1783,32 @@ class PonyWallpaperService : WallpaperService() {
                     targetHeight,
                     Bitmap.Config.ARGB_8888
                 ).apply { density = Bitmap.DENSITY_NONE }
-                Canvas(prepared).drawBitmap(
+                val cacheCanvas = Canvas(prepared)
+                val baseColor = bitmap.getPixel(bitmap.width / 2, 0)
+                val flattenToOpaque = Color.alpha(baseColor) == 255
+                if (flattenToOpaque) {
+                    // Match the old scene underlay once, while preparing the cache.
+                    // Transparent panorama pixels become opaque here, avoiding repeated
+                    // alpha compositing during every software-Canvas frame.
+                    cacheCanvas.drawColor(baseColor)
+                }
+                cacheCanvas.drawBitmap(
                     bitmap,
                     Rect(0, artTop, bitmap.width, visibleBottom),
                     Rect(0, 0, targetWidth, targetHeight),
                     backgroundPaint
                 )
+                if (flattenToOpaque) {
+                    // Keep the faster 32-bit pixel format, but tell Canvas no blending
+                    // is needed. RGB_565 was slower on the target software renderer.
+                    prepared.setHasAlpha(false)
+                }
                 panoramaCacheBitmap = prepared
                 Log.i(
                     TAG,
                     "Panorama cache ready: ${targetWidth}x${targetHeight}, config=ARGB_8888, " +
-                        "prepared in ${(SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000f} ms"
+                        "opaque=${flattenToOpaque}, prepared in " +
+                        "${(SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000f} ms"
                 )
                 prepared
             } catch (error: RuntimeException) {
