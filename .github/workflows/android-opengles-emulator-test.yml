@@ -92,7 +92,21 @@ jobs:
             gradle_file="versions/$version/app/build.gradle.kts"
             python -c "from pathlib import Path; p=Path('$gradle_file'); s=p.read_text(); old='applicationId = \"org.example.ponywallpaper\"'; new='applicationId = \"org.example.ponywallpaper.$suffix\"'; assert old in s, 'applicationId anchor missing in $version'; p.write_text(s.replace(old,new,1))"
             echo "Building $version as org.example.ponywallpaper.$suffix"
-            gradle --no-daemon -p "versions/$version" assembleDebug
+            build_ok=false
+            for attempt in 1 2 3; do
+              echo "Gradle build attempt $attempt/3 for $version"
+              if gradle --no-daemon --max-workers=1 -p "versions/$version" assembleDebug; then
+                build_ok=true
+                break
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                sleep $((attempt * 20))
+              fi
+            done
+            if [ "$build_ok" != "true" ]; then
+              echo "Gradle failed after three single-worker attempts for $version" >&2
+              exit 1
+            fi
             cp "versions/$version/app/build/outputs/apk/debug/app-debug.apk" "apks/pony-chaos-$version.apk"
             "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "apks/pony-chaos-$version.apk" | grep "package: name='org.example.ponywallpaper.$suffix'"
           done
