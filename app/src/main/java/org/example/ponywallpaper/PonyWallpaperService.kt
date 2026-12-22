@@ -219,56 +219,56 @@ class PonyWallpaperService : WallpaperService() {
         private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
             if (!suppressSettingsListenerUpdates) {
                 when (key) {
-                WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND -> {
-                    scrollSpeedDpPerSecond = prefs.getFloat(
-                        WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
-                        WallpaperPrefs.DEFAULT_SCROLL_SPEED_DP_PER_SECOND
-                    ).coerceIn(
-                        WallpaperPrefs.MIN_SCROLL_SPEED_DP_PER_SECOND,
-                        WallpaperPrefs.MAX_SCROLL_SPEED_DP_PER_SECOND
-                    )
-                    Log.i(TAG, "Background speed changed: $scrollSpeedDpPerSecond dp/s")
-                    drawIfLoopIsIdle()
-                }
+                    WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND -> {
+                        scrollSpeedDpPerSecond = prefs.getFloat(
+                            WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
+                            WallpaperPrefs.DEFAULT_SCROLL_SPEED_DP_PER_SECOND
+                        ).coerceIn(
+                            WallpaperPrefs.MIN_SCROLL_SPEED_DP_PER_SECOND,
+                            WallpaperPrefs.MAX_SCROLL_SPEED_DP_PER_SECOND
+                        )
+                        Log.i(TAG, "Background speed changed: $scrollSpeedDpPerSecond dp/s")
+                        drawIfLoopIsIdle()
+                    }
 
-                WallpaperPrefs.KEY_PONY_SIZE_PERCENT -> {
-                    ponySizePercent = prefs.getFloat(
-                        WallpaperPrefs.KEY_PONY_SIZE_PERCENT,
-                        WallpaperPrefs.DEFAULT_PONY_SIZE_PERCENT
-                    ).coerceIn(
-                        WallpaperPrefs.MIN_PONY_SIZE_PERCENT,
-                        WallpaperPrefs.MAX_PONY_SIZE_PERCENT
-                    )
-                    refreshSceneLayoutAndDraw()
-                }
+                    WallpaperPrefs.KEY_PONY_SIZE_PERCENT -> {
+                        ponySizePercent = prefs.getFloat(
+                            WallpaperPrefs.KEY_PONY_SIZE_PERCENT,
+                            WallpaperPrefs.DEFAULT_PONY_SIZE_PERCENT
+                        ).coerceIn(
+                            WallpaperPrefs.MIN_PONY_SIZE_PERCENT,
+                            WallpaperPrefs.MAX_PONY_SIZE_PERCENT
+                        )
+                        refreshSceneLayoutAndDraw()
+                    }
 
-                WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT -> {
-                    ponyAnimationSpeedPercent = prefs.getFloat(
-                        WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
-                        WallpaperPrefs.DEFAULT_PONY_ANIMATION_SPEED_PERCENT
-                    ).coerceIn(
-                        WallpaperPrefs.MIN_PONY_ANIMATION_SPEED_PERCENT,
-                        WallpaperPrefs.MAX_PONY_ANIMATION_SPEED_PERCENT
-                    )
-                    drawIfLoopIsIdle()
-                }
+                    WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT -> {
+                        ponyAnimationSpeedPercent = prefs.getFloat(
+                            WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
+                            WallpaperPrefs.DEFAULT_PONY_ANIMATION_SPEED_PERCENT
+                        ).coerceIn(
+                            WallpaperPrefs.MIN_PONY_ANIMATION_SPEED_PERCENT,
+                            WallpaperPrefs.MAX_PONY_ANIMATION_SPEED_PERCENT
+                        )
+                        drawIfLoopIsIdle()
+                    }
 
-                WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT -> {
-                    backgroundSizePercent = prefs.getFloat(
-                        WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
-                        WallpaperPrefs.DEFAULT_BACKGROUND_SIZE_PERCENT
-                    ).coerceIn(
-                        WallpaperPrefs.MIN_BACKGROUND_SIZE_PERCENT,
-                        WallpaperPrefs.MAX_BACKGROUND_SIZE_PERCENT
-                    )
-                    refreshSceneLayoutAndDraw()
-                }
+                    WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT -> {
+                        backgroundSizePercent = prefs.getFloat(
+                            WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
+                            WallpaperPrefs.DEFAULT_BACKGROUND_SIZE_PERCENT
+                        ).coerceIn(
+                            WallpaperPrefs.MIN_BACKGROUND_SIZE_PERCENT,
+                            WallpaperPrefs.MAX_BACKGROUND_SIZE_PERCENT
+                        )
+                        refreshSceneLayoutAndDraw()
+                    }
 
-                WallpaperPrefs.KEY_BACKGROUND_ASSET,
-                WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE -> {
-                    reloadBackgroundBitmap()
-                    refreshSceneLayoutAndDraw()
-                }
+                    WallpaperPrefs.KEY_BACKGROUND_ASSET,
+                    WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE -> {
+                        reloadBackgroundBitmap()
+                        refreshSceneLayoutAndDraw()
+                    }
 
                     WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE -> {
                         drawIfLoopIsIdle()
