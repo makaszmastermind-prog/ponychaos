@@ -161,6 +161,12 @@ class PonyWallpaperService : WallpaperService() {
         private var nextFrameDeadlineUptimeMs = 0L
         private var diagnosticFrameProbeCount = 0
         private var targetRefreshRateHz = 60f
+        private var backgroundBufferBitmap: Bitmap? = null
+        private var backgroundBufferCanvas: Canvas? = null
+        private var backgroundBufferWidth = 0
+        private var backgroundBufferHeight = 0
+        private val backgroundBufferDestination = Rect()
+        private val backgroundBufferPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
         // MIUI diagnostic A/B test: bypass HardwareCanvas/GrContext; keep Handler cadence unchanged.
         private var preferHardwareCanvas = false
         private var hardwareCanvasWarningLogged = false
@@ -1151,6 +1157,11 @@ class PonyWallpaperService : WallpaperService() {
             }
             backgroundBitmap?.recycle()
             backgroundBitmap = null
+            backgroundBufferBitmap?.let { if (!it.isRecycled) it.recycle() }
+            backgroundBufferBitmap = null
+            backgroundBufferCanvas = null
+            backgroundBufferWidth = 0
+            backgroundBufferHeight = 0
             ponySprites.forEach { sprite ->
                 sprite.frameSheet?.let { if (!it.isRecycled) it.recycle() }
                 sprite.fallbackFrameBitmap?.let { if (!it.isRecycled) it.recycle() }
@@ -1506,11 +1517,64 @@ class PonyWallpaperService : WallpaperService() {
             }
         }
 
-        private fun drawScene(canvas: Canvas, elapsedMs: Long, layout: ResponsiveSceneLayout) {
-            val width = canvas.width.toFloat()
-            val height = canvas.height.toFloat()
-            if (width <= 0f || height <= 0f) return
+        private fun ensureBackgroundBuffer(surfaceWidth: Int, surfaceHeight: Int): Canvas {
+            val bufferWidth = (surfaceWidth * BACKGROUND_BUFFER_SCALE).roundToInt().coerceAtLeast(1)
+            val bufferHeight = (surfaceHeight * BACKGROUND_BUFFER_SCALE).roundToInt().coerceAtLeast(1)
+            if (backgroundBufferBitmap == null ||
+                backgroundBufferWidth != bufferWidth ||
+                backgroundBufferHeight != bufferHeight ||
+                backgroundBufferBitmap?.isRecycled == true
+            ) {
+                backgroundBufferBitmap?.let { if (!it.isRecycled) it.recycle() }
+                val bitmap = Bitmap.createBitmap(bufferWidth, bufferHeight, Bitmap.Config.ARGB_8888)
+                backgroundBufferBitmap = bitmap
+                backgroundBufferCanvas = Canvas(bitmap)
+                backgroundBufferWidth = bufferWidth
+                backgroundBufferHeight = bufferHeight
+                Log.i(TAG, "Background buffer resized: ${bufferWidth}x${bufferHeight} for ${surfaceWidth}x${surfaceHeight}")
+            }
+            return checkNotNull(backgroundBufferCanvas)
+        }
 
+        private fun drawScene(canvas: Canvas, elapsedMs: Long, layout: ResponsiveSceneLayout) {
+            val width = canvas.width
+            val height = canvas.height
+            if (width <= 0 || height <= 0) return
+
+            // The moving background and snow occupy most of the pixels. Render those
+            // layers into a reusable half-resolution software bitmap, then upscale once.
+            // Keep the pony sprites and interactive effects at native surface resolution.
+            val lowResolutionCanvas = ensureBackgroundBuffer(width, height)
+            lowResolutionCanvas.save()
+            try {
+                lowResolutionCanvas.scale(BACKGROUND_BUFFER_SCALE, BACKGROUND_BUFFER_SCALE)
+                drawSceneBackground(
+                    canvas = lowResolutionCanvas,
+                    surfaceWidth = width.toFloat(),
+                    surfaceHeight = height.toFloat(),
+                    elapsedMs = elapsedMs,
+                    layout = layout
+                )
+            } finally {
+                lowResolutionCanvas.restore()
+            }
+
+            val backgroundBitmap = backgroundBufferBitmap ?: return
+            backgroundBufferDestination.set(0, 0, width, height)
+            canvas.drawBitmap(backgroundBitmap, null, backgroundBufferDestination, backgroundBufferPaint)
+
+            drawSceneForeground(canvas, elapsedMs, layout)
+        }
+
+        private fun drawSceneBackground(
+            canvas: Canvas,
+            surfaceWidth: Float,
+            surfaceHeight: Float,
+            elapsedMs: Long,
+            layout: ResponsiveSceneLayout
+        ) {
+            val width = surfaceWidth
+            val height = surfaceHeight
             val bitmap = backgroundBitmap
             val groundY = layout.groundY
             val launcherPageShift = if (launcherOffsetEnabled) {
@@ -1531,8 +1595,6 @@ class PonyWallpaperService : WallpaperService() {
                 )
             } else if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
                 val visibleBottom = backgroundVisibleBottomPx.coerceIn(1, bitmap.height)
-                // The original Tabun banner crops its large upper sky field.
-                // Other selected backgrounds are treated as complete illustrations.
                 val artTop = backgroundArtTop(bitmap)
                 val artHeight = (visibleBottom - artTop).coerceAtLeast(1)
                 val sourceRect = Rect(0, artTop, bitmap.width, visibleBottom)
@@ -1541,8 +1603,6 @@ class PonyWallpaperService : WallpaperService() {
                 val scale = targetArtHeight / artHeight.toFloat()
                 val tileWidth = bitmap.width * scale
                 val top = groundY - targetArtHeight
-                // Extend the filtered bitmap slightly over its edge to avoid a hairline gap
-                // after a surface resize or orientation change.
                 val verticalOverlap = max(3f * layout.density, 2f)
 
                 val skyColorAtTop = bitmap.getPixel(bitmap.width / 2, 0)
@@ -1553,8 +1613,6 @@ class PonyWallpaperService : WallpaperService() {
 
                 val loopWidth = tileWidth * 2f
                 val scrollSpeed = scrollSpeedDpPerSecond * layout.density
-                // Positive offset moves the panorama to the RIGHT. Tile indices
-                // are calculated from the shifted origin so the full surface stays covered.
                 val rawOffset = (elapsedMs / 1000f) * scrollSpeed + launcherPageShift
                 val offset = ((rawOffset % loopWidth) + loopWidth) % loopWidth
                 val firstTile = floor((-offset) / tileWidth).toInt() - 1
@@ -1580,14 +1638,10 @@ class PonyWallpaperService : WallpaperService() {
                 canvas.drawColor(Color.rgb(112, 137, 190))
             }
 
-            // Fill the otherwise empty lower part of the screen with a snow field
-            // and three smooth vector ridges. Each ridge has its own slower speed,
-            // creating a subtle parallax effect beneath the fixed pony baseline.
             drawSnowdrifts(canvas, width, height, groundY, elapsedMs, layout, launcherPageShift)
+        }
 
-            // Cached sprites render by cropping one predecoded frame from a PNG strip.
-            // GIFs added without a cache use the Movie fallback, so the folder remains
-            // backwards-compatible even before the cache generator is run again.
+        private fun drawSceneForeground(canvas: Canvas, elapsedMs: Long, layout: ResponsiveSceneLayout) {
             for (slot in ponySlots) {
                 val sprite = slot.sprite
                 val animatedElapsedMs = (
@@ -1812,6 +1866,7 @@ class PonyWallpaperService : WallpaperService() {
         private const val TAG = "PonyChaos"
         private const val MAX_CUSTOM_BACKGROUND_EDGE = 3072
         private const val FRAME_INTERVAL_MS = 16L
+        private const val BACKGROUND_BUFFER_SCALE = 0.5f
         private const val DEFAULT_BACKGROUND_ART_TOP_FRACTION = 270f / 512f
 
         // Responsive scene rules. Values are in dp and are deliberately expressed as
