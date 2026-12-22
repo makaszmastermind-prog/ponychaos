@@ -76,6 +76,7 @@ internal data class OpenGlFrame(
     val backgroundQuads: List<OpenGlTextureQuad>,
     val snowBaseRect: OpenGlRect,
     val snowBaseColor: Int,
+    val snowStepPx: Float,
     val snowLayers: List<OpenGlSnowLayer>,
     val ponyQuads: List<OpenGlTextureQuad>,
     val particles: List<OpenGlParticle>
@@ -247,8 +248,11 @@ internal class OpenGlWallpaperRenderer(
         }
     }
 
-    fun close() {
-        if (closed) return
+    fun close(onClosed: () -> Unit = {}) {
+        if (closed) {
+            callbackHandler.post { onClosed() }
+            return
+        }
         closed = true
         glHandler.post {
             glHandler.removeCallbacks(drawRunnable)
@@ -257,6 +261,7 @@ internal class OpenGlWallpaperRenderer(
             releaseEgl()
             attachedSurface = null
             latestFrame = null
+            callbackHandler.post { onClosed() }
             thread.quitSafely()
         }
     }
@@ -735,7 +740,7 @@ internal class OpenGlWallpaperRenderer(
     }
 
     private fun drawSnowLayer(frame: OpenGlFrame, layer: OpenGlSnowLayer) {
-        ensureSnowGeometry(frame.width.toFloat(), max(12f, frame.width / 120f))
+        ensureSnowGeometry(frame.width.toFloat(), max(1f, frame.snowStepPx))
         GLES20.glUseProgram(snowProgram)
         GLES20.glUniform2f(
             snowSizeLocation,
