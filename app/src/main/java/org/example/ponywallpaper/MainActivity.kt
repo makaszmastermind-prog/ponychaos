@@ -67,6 +67,10 @@ internal object WallpaperPrefs {
     const val KEY_DEBUG_AVG_LOCK_MS = "debug_avg_lock_ms"
     const val KEY_DEBUG_AVG_SCENE_MS = "debug_avg_scene_ms"
     const val KEY_DEBUG_AVG_POST_MS = "debug_avg_post_ms"
+    const val KEY_DEBUG_AVG_BACKGROUND_MS = "debug_avg_background_ms"
+    const val KEY_DEBUG_AVG_SNOW_MS = "debug_avg_snow_ms"
+    const val KEY_DEBUG_AVG_PONIES_MS = "debug_avg_ponies_ms"
+    const val KEY_DEBUG_AVG_FIREWORKS_MS = "debug_avg_fireworks_ms"
     const val KEY_DEBUG_CANVAS_MODE = "debug_canvas_mode"
     const val KEY_DEBUG_ACTIVE_PONIES = "debug_active_ponies"
     const val KEY_DEBUG_MODE = "debug_mode"
@@ -241,7 +245,8 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(22), dp(8), dp(8))
         }, matchWrap())
 
-        content.addView(makeText("Версия 1.0.19", 12f, centered = true).apply {
+        val installedVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "—"
+        content.addView(makeText("Версия $installedVersion", 12f, centered = true).apply {
             setTextColor(Color.rgb(130, 145, 155))
         }, matchWrap())
 
@@ -1175,6 +1180,14 @@ class MainActivity : Activity() {
             ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS, -1f)
         val postMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS)
             ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, -1f)
+        val backgroundMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_MS)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_MS, -1f)
+        val snowMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SNOW_MS)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SNOW_MS, -1f)
+        val poniesMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_PONIES_MS)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_PONIES_MS, -1f)
+        val fireworksMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_FIREWORKS_MS)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_FIREWORKS_MS, -1f)
         val canvasMode = liveStats?.getString(WallpaperPrefs.KEY_DEBUG_CANVAS_MODE)
             ?: runtimeStatsPreferences.getString(WallpaperPrefs.KEY_DEBUG_CANVAS_MODE, "—") ?: "—"
         val refreshRate = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_REFRESH_RATE_HZ)
@@ -1191,6 +1204,9 @@ class MainActivity : Activity() {
             "Среднее время кадра: ${if (renderMs >= 0f) formatNumber(renderMs) + " мс" else "—"}\n" +
             "Canvas ожидание / сцена / публикация: " +
             "${formatOptionalMs(lockMs)} / ${formatOptionalMs(sceneMs)} / ${formatOptionalMs(postMs)}\n" +
+            "Состав сцены — фон / снег / пони / эффекты: " +
+            "${formatOptionalMs(backgroundMs)} / ${formatOptionalMs(snowMs)} / " +
+            "${formatOptionalMs(poniesMs)} / ${formatOptionalMs(fireworksMs)}\n" +
             "Пропущенные интервалы: $dropped\n" +
             "Обновлено $ageSeconds с назад"
     }

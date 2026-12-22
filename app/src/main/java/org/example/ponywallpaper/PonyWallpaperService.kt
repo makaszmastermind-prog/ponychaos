@@ -1483,6 +1483,10 @@ class PonyWallpaperService : WallpaperService() {
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_LOCK_MS, averageLockMs)
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS, averageSceneMs)
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, averagePostMs)
+                    .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_MS, averageBackgroundMs)
+                    .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_SNOW_MS, averageSnowMs)
+                    .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_PONIES_MS, averagePoniesMs)
+                    .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_FIREWORKS_MS, averageFireworksMs)
                     .putString(
                         WallpaperPrefs.KEY_DEBUG_CANVAS_MODE,
                         if (isHardwareCanvas) "Аппаратный" else "Программный"
@@ -1505,6 +1509,10 @@ class PonyWallpaperService : WallpaperService() {
                         .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_LOCK_MS, averageLockMs)
                         .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS, averageSceneMs)
                         .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, averagePostMs)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_MS, averageBackgroundMs)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_SNOW_MS, averageSnowMs)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_PONIES_MS, averagePoniesMs)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_FIREWORKS_MS, averageFireworksMs)
                         .putExtra(
                             WallpaperPrefs.KEY_DEBUG_CANVAS_MODE,
                             if (isHardwareCanvas) "Аппаратный" else "Программный"
