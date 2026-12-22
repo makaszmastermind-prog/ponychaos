@@ -43,7 +43,7 @@ jobs:
       - name: Checkout Pony Chaos 1.0.32 candidate
         uses: actions/checkout@v5
         with:
-          ref: BENCH_SHA
+          ref: ${{ github.sha }}
           path: versions/1.0.32
 
       - name: Set up Python
