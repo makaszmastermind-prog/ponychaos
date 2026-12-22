@@ -1,4 +1,4 @@
-name: Pony Chaos Snow Wave Recurrence Benchmark
+name: Pony Chaos Snow Path Density Benchmark
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   sequential-benchmark:
-    name: Compare snow wave recurrence with 1.0.33 baseline
+    name: Compare 12dp snow path with 1.0.37 baseline
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -28,17 +28,17 @@ jobs:
           ref: ${{ github.sha }}
           path: benchmark-harness
 
-      - name: Checkout 1.0.33 baseline
+      - name: Checkout 1.0.37 baseline
         uses: actions/checkout@v5
         with:
-          ref: "e47f906cb41266376d28b5f5eddba912f50902a4"
-          path: versions/1.0.33
+          ref: "c0ac8df7f65afe9d5fd49bc1f35891e98beaa14b"
+          path: versions/1.0.37
 
-      - name: Checkout 1.0.37 candidate
+      - name: Checkout 1.0.38 candidate
         uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
-          path: versions/1.0.37
+          path: versions/1.0.38
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -54,7 +54,7 @@ jobs:
       - name: Generate sprite sheets
         shell: bash
         run: |
-          for version in 1.0.33 1.0.37; do
+          for version in 1.0.37 1.0.38; do
             echo "Generating sprites for $version"
             python "versions/$version/tools/build_pony_sheets.py"
           done
@@ -83,7 +83,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p apks
-          for spec in "1.0.33:bench33" "1.0.37:bench37"; do
+          for spec in "1.0.37:bench37" "1.0.38:bench38"; do
             IFS=: read -r version suffix <<< "$spec"
             gradle_file="versions/$version/app/build.gradle.kts"
             python -c "from pathlib import Path; p=Path('$gradle_file'); s=p.read_text(); old='applicationId = \"org.example.ponywallpaper\"'; new='applicationId = \"org.example.ponywallpaper.$suffix\"'; assert old in s, 'applicationId anchor missing in $version'; p.write_text(s.replace(old,new,1))"
@@ -95,7 +95,7 @@ jobs:
 
       - name: Enable KVM
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
@@ -111,7 +111,7 @@ jobs:
           heap-size: 512M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
-          script: python benchmark-harness/tools/benchmark_versions_sequential.py --version "1.0.33=org.example.ponywallpaper.bench33=apks/pony-chaos-1.0.33.apk" --version "1.0.37=org.example.ponywallpaper.bench37=apks/pony-chaos-1.0.37.apk" --version "1.0.33-repeat=org.example.ponywallpaper.bench33=apks/pony-chaos-1.0.33.apk" --version "1.0.37-repeat=org.example.ponywallpaper.bench37=apks/pony-chaos-1.0.37.apk"
+          script: python benchmark-harness/tools/benchmark_versions_sequential.py --version "1.0.37=org.example.ponywallpaper.bench37=apks/pony-chaos-1.0.37.apk" --version "1.0.38=org.example.ponywallpaper.bench38=apks/pony-chaos-1.0.38.apk" --version "1.0.37-repeat=org.example.ponywallpaper.bench37=apks/pony-chaos-1.0.37.apk" --version "1.0.38-repeat=org.example.ponywallpaper.bench38=apks/pony-chaos-1.0.38.apk"
 
       - name: Add sequential benchmark summary
         if: always()
@@ -120,11 +120,11 @@ jobs:
             cat emulator-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload snow recurrence benchmark diagnostics
+      - name: Upload snow path benchmark diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pony-chaos-snow-recurrence-benchmark-${{ github.run_number }}
+          name: pony-chaos-snow-path-benchmark-${{ github.run_number }}
           path: emulator-benchmark/
           if-no-files-found: warn
           retention-days: 14

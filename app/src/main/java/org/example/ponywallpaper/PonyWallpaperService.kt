@@ -2024,7 +2024,7 @@ class PonyWallpaperService : WallpaperService() {
                 launcherPageShift * parallaxFactor
             val twoPi = (2.0 * PI).toFloat()
             // Fewer path vertices reduce CPU work on large tablet surfaces; anti-aliasing keeps the contour smooth.
-            val step = max(8f * density, 1f)
+            val step = max(12f * density, 1f)
 
             snowFillPath.reset()
             snowCrestPath.reset()
