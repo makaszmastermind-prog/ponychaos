@@ -901,10 +901,6 @@ class PonyWallpaperService : WallpaperService() {
             logSurfaceState("onSurfaceChanged-entry", holder)
             surfaceReady = width > 0 && height > 0
             if (surfaceReady) {
-                if (!openGlFailed) {
-                    openGlRenderer.attachSurface(holder.surface, width, height)
-                    openGlRenderer.setVisible(shouldRender())
-                }
                 // The experimental branch uses EGL/OpenGL ES. Software Canvas remains
                 // the automatic fallback if EGL initialization or rendering fails.
                 preferHardwareCanvas = false
