@@ -567,10 +567,6 @@ internal class OpenGlWallpaperRenderer(
             }
         }
 
-        if (frameNumber % 600L == 0L) {
-            GLES20.glFinish()
-            Log.d(TAG, "GLES frames rendered: " + frameNumber)
-        }
     }
 
     private fun drawColorRect(rect: OpenGlRect, color: Int) {
@@ -871,6 +867,24 @@ internal class OpenGlWallpaperRenderer(
     private fun releaseEgl() {
         isReady = false
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+            val canDeleteGlObjects = eglContext != EGL14.EGL_NO_CONTEXT &&
+                eglWindowSurface != EGL14.EGL_NO_SURFACE &&
+                EGL14.eglMakeCurrent(
+                    eglDisplay,
+                    eglWindowSurface,
+                    eglWindowSurface,
+                    eglContext
+                )
+            if (canDeleteGlObjects) {
+                textures.values.forEach { entry ->
+                    GLES20.glDeleteTextures(1, intArrayOf(entry.id), 0)
+                }
+                deletePrograms()
+            } else {
+                quadProgram = 0
+                snowProgram = 0
+                particleProgram = 0
+            }
             EGL14.eglMakeCurrent(
                 eglDisplay,
                 EGL14.EGL_NO_SURFACE,
@@ -884,17 +898,15 @@ internal class OpenGlWallpaperRenderer(
                 EGL14.eglDestroyContext(eglDisplay, eglContext)
             }
             EGL14.eglTerminate(eglDisplay)
+        } else {
+            quadProgram = 0
+            snowProgram = 0
+            particleProgram = 0
         }
         eglWindowSurface = EGL14.EGL_NO_SURFACE
         eglContext = EGL14.EGL_NO_CONTEXT
         eglDisplay = EGL14.EGL_NO_DISPLAY
         eglConfig = null
-        deletePrograms()
-        textures.values.forEach { entry ->
-            if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
-                GLES20.glDeleteTextures(1, intArrayOf(entry.id), 0)
-            }
-        }
         textures.clear()
         snowGeometryWidth = 0f
         snowGeometryStep = 0f
