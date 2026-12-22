@@ -1733,14 +1733,15 @@ class PonyWallpaperService : WallpaperService() {
                 (SystemClock.elapsedRealtimeNanos() - snowStartedNs) / 1_000_000f
             val poniesStartedNs = SystemClock.elapsedRealtimeNanos()
 
+            // Every pony uses the same animation time scale; compute it once per frame.
+            val animatedElapsedMs = (
+                elapsedMs.toDouble() * ponyAnimationSpeedPercent.toDouble() / 100.0
+            ).toLong()
             // Cached sprites render by cropping one predecoded frame from a PNG strip.
             // GIFs added without a cache use the Movie fallback, so the folder remains
             // backwards-compatible even before the cache generator is run again.
             for (slot in ponySlots) {
                 val sprite = slot.sprite
-                val animatedElapsedMs = (
-                    elapsedMs.toDouble() * ponyAnimationSpeedPercent.toDouble() / 100.0
-                ).toLong()
                 val time = ((animatedElapsedMs + slot.phaseOffsetMs) % sprite.durationMs).toInt()
                 val frameSheet = sprite.frameSheet
 
