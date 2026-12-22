@@ -1633,18 +1633,31 @@ class PonyWallpaperService : WallpaperService() {
                 val scrollSpeed = scrollSpeedDpPerSecond * layout.density
                 val rawOffset = (elapsedMs / 1000f) * scrollSpeed + launcherPageShift
                 val offset = ((rawOffset % loopWidth) + loopWidth) % loopWidth
-                val firstTile = floor((-offset) / tileWidth).toInt() - 1
-                val lastTile = floor((width - offset) / tileWidth).toInt() + 1
+                // Draw only tiles that intersect the wallpaper surface. The old
+                // one-tile margins submitted fully off-screen bitmaps to software Canvas.
                 val overlap = if (panorama == null) SEAM_OVERLAP_DP * resources.displayMetrics.density else 0f
+                val firstTile = floor((-offset - overlap) / tileWidth).toInt()
+                val lastTile = kotlin.math.ceil((width - offset + overlap) / tileWidth).toInt() - 1
 
                 val panoramaStartedNs = SystemClock.elapsedRealtimeNanos()
                 for (tileIndex in firstTile..lastTile) {
                     val tileLeft = tileIndex * tileWidth + offset
-                    val saveCount = canvas.save()
                     if (tileIndex % 2 != 0) {
+                        val saveCount = canvas.save()
                         canvas.scale(-1f, 1f, tileLeft + tileWidth / 2f, 0f)
-                    }
-                    if (panorama != null) {
+                        if (panorama != null) {
+                            canvas.drawBitmap(panorama, tileLeft, top, panoramaBlitPaint)
+                        } else {
+                            val destination = RectF(
+                                tileLeft - overlap,
+                                top - verticalOverlap,
+                                tileLeft + tileWidth + overlap,
+                                groundY + verticalOverlap
+                            )
+                            canvas.drawBitmap(bitmap, sourceRect, destination, backgroundPaint)
+                        }
+                        canvas.restoreToCount(saveCount)
+                    } else if (panorama != null) {
                         canvas.drawBitmap(panorama, tileLeft, top, panoramaBlitPaint)
                     } else {
                         val destination = RectF(
@@ -1655,7 +1668,6 @@ class PonyWallpaperService : WallpaperService() {
                         )
                         canvas.drawBitmap(bitmap, sourceRect, destination, backgroundPaint)
                     }
-                    canvas.restoreToCount(saveCount)
                 }
                 lastPanoramaDrawMs =
                     (SystemClock.elapsedRealtimeNanos() - panoramaStartedNs) / 1_000_000f
@@ -1756,12 +1768,27 @@ class PonyWallpaperService : WallpaperService() {
 
             val startedNs = SystemClock.elapsedRealtimeNanos()
             return try {
+                // Transparent pixels in the built-in panorama are normally shown over
+                // this same base color (drawScene first clears the surface with it).
+                // Flatten them once when that color is opaque, allowing an RGB_565
+                // cache and avoiding per-frame alpha blending on the software Canvas.
+                val baseColor = bitmap.getPixel(bitmap.width / 2, 0)
+                val useOpaqueCache = Color.alpha(baseColor) == 255
+                val cacheConfig = if (useOpaqueCache) {
+                    Bitmap.Config.RGB_565
+                } else {
+                    Bitmap.Config.ARGB_8888
+                }
                 val prepared = Bitmap.createBitmap(
                     targetWidth,
                     targetHeight,
-                    Bitmap.Config.ARGB_8888
+                    cacheConfig
                 ).apply { density = Bitmap.DENSITY_NONE }
-                Canvas(prepared).drawBitmap(
+                val cacheCanvas = Canvas(prepared)
+                if (useOpaqueCache) {
+                    cacheCanvas.drawColor(baseColor)
+                }
+                cacheCanvas.drawBitmap(
                     bitmap,
                     Rect(0, artTop, bitmap.width, visibleBottom),
                     Rect(0, 0, targetWidth, targetHeight),
@@ -1770,7 +1797,7 @@ class PonyWallpaperService : WallpaperService() {
                 panoramaCacheBitmap = prepared
                 Log.i(
                     TAG,
-                    "Panorama cache ready: ${targetWidth}x${targetHeight}, " +
+                    "Panorama cache ready: ${targetWidth}x${targetHeight}, config=${cacheConfig}, " +
                         "prepared in ${(SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000f} ms"
                 )
                 prepared
