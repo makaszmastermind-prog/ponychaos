@@ -11,7 +11,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PACKAGE = "org.example.ponywallpaper"
-COMPONENT = PACKAGE + "/" + PACKAGE + ".PonyWallpaperService"
+DEFAULT_PACKAGE = PACKAGE
+DEFAULT_SERVICE_CLASS = "org.example.ponywallpaper.PonyWallpaperService"
+COMPONENT = PACKAGE + "/" + DEFAULT_SERVICE_CLASS
 STATS_FILE = "shared_prefs/pony_wallpaper_runtime_stats.xml"
 OUT = Path("emulator-benchmark")
 KEYS = {
@@ -96,15 +98,20 @@ def capture_diagnostics(report):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk",required=True)
+    parser.add_argument("--package",default=DEFAULT_PACKAGE)
+    parser.add_argument("--service-class",default=DEFAULT_SERVICE_CLASS)
+    parser.add_argument("--skip-install",action="store_true")
     parser.add_argument("--warmup-seconds",type=int,default=20)
     parser.add_argument("--measure-seconds",type=int,default=60)
     parser.add_argument("--sample-interval-seconds",type=int,default=4)
     parser.add_argument("--output-dir",default="emulator-benchmark")
     args = parser.parse_args()
-    global OUT
+    global OUT, PACKAGE, COMPONENT
     OUT = Path(args.output_dir)
+    PACKAGE = args.package
+    COMPONENT = PACKAGE + "/" + args.service_class
     OUT.mkdir(parents=True,exist_ok=True)
-    report = {"status":"starting","apk":args.apk,"device":{},"samples":[],"summary":{}}
+    report = {"status":"starting","apk":args.apk,"package":args.package,"component":args.package + "/" + args.service_class,"device":{},"samples":[],"summary":{}}
     error = None
     try:
         adb("wait-for-device")
@@ -113,7 +120,13 @@ def main():
         adb("shell","settings","put","system","screen_off_timeout","1800000",check=False)
         adb("shell","input","keyevent","KEYCODE_WAKEUP",check=False)
         adb("logcat","-c",check=False)
-        adb("install","-r",args.apk)
+        if not args.skip_install:
+            adb("install","-r","-d",args.apk)
+
+        previous_stats = read_stats()
+        previous_updated_at = (
+            previous_stats.get("updated_at_uptime_ms", 0) if previous_stats else 0
+        )
 
         # The preview starts the real WallpaperService and renders the real scene.
         # Applying it to the home screen is unnecessary for renderer timing.
@@ -126,7 +139,7 @@ def main():
         while time.time() < deadline:
             pid = adb("shell","pidof",PACKAGE+":wallpaper",check=False).strip()
             sample = read_stats()
-            if pid and sample and sample.get("updated_at_uptime_ms",0) > 0:
+            if pid and sample and sample.get("updated_at_uptime_ms",0) > previous_updated_at:
                 first = sample
                 report["wallpaper_pid"] = pid
                 break
