@@ -1768,27 +1768,14 @@ class PonyWallpaperService : WallpaperService() {
 
             val startedNs = SystemClock.elapsedRealtimeNanos()
             return try {
-                // Transparent pixels in the built-in panorama are normally shown over
-                // this same base color (drawScene first clears the surface with it).
-                // Flatten them once when that color is opaque, allowing an RGB_565
-                // cache and avoiding per-frame alpha blending on the software Canvas.
-                val baseColor = bitmap.getPixel(bitmap.width / 2, 0)
-                val useOpaqueCache = Color.alpha(baseColor) == 255
-                val cacheConfig = if (useOpaqueCache) {
-                    Bitmap.Config.RGB_565
-                } else {
-                    Bitmap.Config.ARGB_8888
-                }
+                // Keep the 32-bit alpha-preserving cache: RGB_565 was slower on the
+                // target software Canvas despite using less memory bandwidth.
                 val prepared = Bitmap.createBitmap(
                     targetWidth,
                     targetHeight,
-                    cacheConfig
+                    Bitmap.Config.ARGB_8888
                 ).apply { density = Bitmap.DENSITY_NONE }
-                val cacheCanvas = Canvas(prepared)
-                if (useOpaqueCache) {
-                    cacheCanvas.drawColor(baseColor)
-                }
-                cacheCanvas.drawBitmap(
+                Canvas(prepared).drawBitmap(
                     bitmap,
                     Rect(0, artTop, bitmap.width, visibleBottom),
                     Rect(0, 0, targetWidth, targetHeight),
@@ -1797,7 +1784,7 @@ class PonyWallpaperService : WallpaperService() {
                 panoramaCacheBitmap = prepared
                 Log.i(
                     TAG,
-                    "Panorama cache ready: ${targetWidth}x${targetHeight}, config=${cacheConfig}, " +
+                    "Panorama cache ready: ${targetWidth}x${targetHeight}, config=ARGB_8888, " +
                         "prepared in ${(SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000f} ms"
                 )
                 prepared
