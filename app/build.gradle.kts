@@ -11,8 +11,8 @@ android {
         applicationId = "org.example.ponywallpaper"
         minSdk = 28
         targetSdk = 35
-        versionCode = 35
-        versionName = "1.0.19"
+        versionCode = 36
+        versionName = "1.0.20"
 
     }
 

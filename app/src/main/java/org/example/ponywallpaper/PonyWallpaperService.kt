@@ -159,6 +159,7 @@ class PonyWallpaperService : WallpaperService() {
         private var surfaceReady = false
         private var frameLoopRunning = false
         private var nextFrameDeadlineUptimeMs = 0L
+        private var diagnosticFrameProbeCount = 0
         private var targetRefreshRateHz = 60f
         private var preferHardwareCanvas = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
         private var hardwareCanvasWarningLogged = false
@@ -387,6 +388,11 @@ class PonyWallpaperService : WallpaperService() {
                 }
 
                 val frameStartedAt = SystemClock.uptimeMillis()
+                diagnosticFrameProbeCount += 1
+                if (diagnosticFrameProbeCount >= 60) {
+                    diagnosticFrameProbeCount = 0
+                    logSurfaceState("frame-probe", surfaceHolder)
+                }
                 try {
                     drawFrame()
                 } catch (error: RuntimeException) {
@@ -808,6 +814,22 @@ class PonyWallpaperService : WallpaperService() {
 
         private fun shouldRender(): Boolean = surfaceReady && (wallpaperVisible || isPreview)
 
+        /** Diagnostic only: reads Surface validity without changing render state or scheduling. */
+        private fun logSurfaceState(event: String, holder: SurfaceHolder) {
+            val surfaceValid = try {
+                holder.surface.isValid
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "DIAG $event: could not read Surface validity", error)
+                false
+            }
+            Log.i(
+                TAG,
+                "DIAG $event: surfaceValid=$surfaceValid surfaceReady=$surfaceReady " +
+                    "visible=$wallpaperVisible preview=$isPreview hardwareCanvas=$preferHardwareCanvas " +
+                    "thread=${Thread.currentThread().name}"
+            )
+        }
+
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             val becameVisible = visible && !wallpaperVisible
@@ -820,11 +842,17 @@ class PonyWallpaperService : WallpaperService() {
             } else {
                 stopFrameLoop()
             }
-            Log.i(TAG, "Visibility changed: visible=$visible preview=$isPreview surface=$surfaceReady")
+            logSurfaceState("onVisibilityChanged visible=$visible", surfaceHolder)
+        }
+
+        override fun onSurfaceCreated(holder: SurfaceHolder) {
+            super.onSurfaceCreated(holder)
+            logSurfaceState("onSurfaceCreated", holder)
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
+            logSurfaceState("onSurfaceChanged-entry", holder)
             surfaceReady = width > 0 && height > 0
             if (surfaceReady) {
                 preferHardwareCanvas = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -851,7 +879,7 @@ class PonyWallpaperService : WallpaperService() {
             } else {
                 stopFrameLoop()
             }
-            Log.i(TAG, "Surface changed: ${width}x$height visible=$wallpaperVisible preview=$isPreview")
+            logSurfaceState("onSurfaceChanged-exit ${width}x$height", holder)
         }
 
         override fun onDesiredSizeChanged(desiredWidth: Int, desiredHeight: Int) {
@@ -1084,6 +1112,7 @@ class PonyWallpaperService : WallpaperService() {
 
         override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) {
             super.onSurfaceRedrawNeeded(holder)
+            logSurfaceState("onSurfaceRedrawNeeded", holder)
             if (shouldRender()) {
                 drawFrame()
                 restartFrameLoop("surface-redraw")
@@ -1093,9 +1122,11 @@ class PonyWallpaperService : WallpaperService() {
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
+            logSurfaceState("onSurfaceDestroyed-entry", holder)
             surfaceReady = false
             stopFrameLoop()
             super.onSurfaceDestroyed(holder)
+            logSurfaceState("onSurfaceDestroyed-exit", holder)
         }
 
         override fun onDestroy() {
