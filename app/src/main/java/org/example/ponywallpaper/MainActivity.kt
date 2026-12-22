@@ -46,6 +46,7 @@ import kotlin.math.max
 /** Shared preference names and defaults used by the activity and wallpaper service. */
 internal object WallpaperPrefs {
     const val PREFS_NAME = "pony_wallpaper_settings"
+    const val RUNTIME_STATS_PREFS_NAME = "pony_wallpaper_runtime_stats"
     const val ACTION_SETTINGS_CHANGED = "org.example.ponywallpaper.action.WALLPAPER_SETTINGS_CHANGED"
     const val ACTION_PERFORMANCE_STATS_CHANGED = "org.example.ponywallpaper.action.PERFORMANCE_STATS_CHANGED"
 
@@ -125,6 +126,9 @@ class MainActivity : Activity() {
 
     private val preferences by lazy {
         getSharedPreferences(WallpaperPrefs.PREFS_NAME, MODE_PRIVATE)
+    }
+    private val runtimeStatsPreferences by lazy {
+        getSharedPreferences(WallpaperPrefs.RUNTIME_STATS_PREFS_NAME, MODE_PRIVATE)
     }
 
     private lateinit var homePage: View
@@ -1150,7 +1154,7 @@ class MainActivity : Activity() {
 
         val liveStats = latestPerformanceStats
         val updatedAt = liveStats?.getLong(WallpaperPrefs.KEY_DEBUG_STATS_UPDATED_AT)
-            ?: preferences.getLong(WallpaperPrefs.KEY_DEBUG_STATS_UPDATED_AT, 0L)
+            ?: runtimeStatsPreferences.getLong(WallpaperPrefs.KEY_DEBUG_STATS_UPDATED_AT, 0L)
         if (updatedAt == 0L) {
             statsView.text = "Открой предпросмотр или установи обои на рабочий стол. " +
                 "Статистика появится после нескольких секунд работы."
@@ -1160,25 +1164,25 @@ class MainActivity : Activity() {
         val now = SystemClock.uptimeMillis()
         val ageSeconds = ((now - updatedAt).coerceAtLeast(0L)) / 1000L
         val mode = liveStats?.getString(WallpaperPrefs.KEY_DEBUG_MODE)
-            ?: preferences.getString(WallpaperPrefs.KEY_DEBUG_MODE, "—") ?: "—"
+            ?: runtimeStatsPreferences.getString(WallpaperPrefs.KEY_DEBUG_MODE, "—") ?: "—"
         val fps = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_FPS)
-            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_FPS, -1f)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_FPS, -1f)
         val renderMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_RENDER_MS)
-            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_RENDER_MS, -1f)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_RENDER_MS, -1f)
         val lockMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_LOCK_MS)
-            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_LOCK_MS, -1f)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_LOCK_MS, -1f)
         val sceneMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS)
-            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS, -1f)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS, -1f)
         val postMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS)
-            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, -1f)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, -1f)
         val canvasMode = liveStats?.getString(WallpaperPrefs.KEY_DEBUG_CANVAS_MODE)
-            ?: preferences.getString(WallpaperPrefs.KEY_DEBUG_CANVAS_MODE, "—") ?: "—"
+            ?: runtimeStatsPreferences.getString(WallpaperPrefs.KEY_DEBUG_CANVAS_MODE, "—") ?: "—"
         val refreshRate = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_REFRESH_RATE_HZ)
-            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_REFRESH_RATE_HZ, -1f)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_REFRESH_RATE_HZ, -1f)
         val activePonies = liveStats?.getInt(WallpaperPrefs.KEY_DEBUG_ACTIVE_PONIES)
-            ?: preferences.getInt(WallpaperPrefs.KEY_DEBUG_ACTIVE_PONIES, 0)
+            ?: runtimeStatsPreferences.getInt(WallpaperPrefs.KEY_DEBUG_ACTIVE_PONIES, 0)
         val dropped = liveStats?.getLong(WallpaperPrefs.KEY_DEBUG_DROPPED_FRAMES)
-            ?: preferences.getLong(WallpaperPrefs.KEY_DEBUG_DROPPED_FRAMES, 0L)
+            ?: runtimeStatsPreferences.getLong(WallpaperPrefs.KEY_DEBUG_DROPPED_FRAMES, 0L)
 
         statsView.text = "Режим: $mode\n" +
             "Частота экрана: ${if (refreshRate > 0f) formatNumber(refreshRate) + " Гц" else "—"}\n" +
