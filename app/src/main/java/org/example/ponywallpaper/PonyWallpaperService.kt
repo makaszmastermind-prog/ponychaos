@@ -290,6 +290,8 @@ class PonyWallpaperService : WallpaperService() {
         private val ponyPhaseOffsets = mutableMapOf<String, Long>()
         private var skyGradient: LinearGradient? = null
         private var skyGradientHeight = 0f
+        private var skyColorBitmap: Bitmap? = null
+        private var cachedSkyColorAtTop = Color.BLACK
         private var skyGradientEndY = 0f
         private var skyGradientBackgroundAsset: String? = null
 
@@ -1367,12 +1369,16 @@ class PonyWallpaperService : WallpaperService() {
         private fun ensureSkyGradient(layout: ResponsiveSceneLayout) {
             val gradientEndY = (layout.groundY - layout.backgroundArtHeightPx).coerceAtLeast(1f)
             if (layout.heightPx <= 0f) return
+            val bitmap = backgroundBitmap ?: return
+            if (skyColorBitmap !== bitmap) {
+                cachedSkyColorAtTop = bitmap.getPixel(bitmap.width / 2, 0)
+                skyColorBitmap = bitmap
+            }
             if (layout.heightPx == skyGradientHeight &&
                 gradientEndY == skyGradientEndY &&
                 skyGradientBackgroundAsset == activeBackgroundAsset &&
                 skyGradient != null
             ) return
-            val bitmap = backgroundBitmap ?: return
             if (isCustomBackground) {
                 skyGradient = null
                 skyGradientHeight = layout.heightPx
@@ -1628,9 +1634,8 @@ class PonyWallpaperService : WallpaperService() {
                 val verticalOverlap = if (panorama == null) max(3f * layout.density, 2f) else 0f
 
                 val skyStartedNs = SystemClock.elapsedRealtimeNanos()
-                val skyColorAtTop = bitmap.getPixel(bitmap.width / 2, 0)
                 if (panorama == null || panorama.hasAlpha()) {
-                    panoramaBasePaint.color = skyColorAtTop
+                    panoramaBasePaint.color = cachedSkyColorAtTop
                     canvas.drawRect(0f, top.coerceAtLeast(0f), width, groundY, panoramaBasePaint)
                 }
                 skyPaint.shader = skyGradient
