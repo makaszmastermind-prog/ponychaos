@@ -282,6 +282,8 @@ class PonyWallpaperService : WallpaperService() {
         // Reused rectangles for viewport-only blits from the mirrored panorama pair.
         private val panoramaPairSourceRect = Rect()
         private val panoramaPairDestinationRect = RectF()
+        private val panoramaFallbackSourceRect = Rect()
+        private val panoramaFallbackDestinationRect = RectF()
         private var ponySprites: List<PonySprite> = emptyList()
         private var ponySlots: List<PonySlot> = emptyList()
         // Retain the full current selection pool across orientation changes. A narrower
@@ -1617,7 +1619,9 @@ class PonyWallpaperService : WallpaperService() {
                 val visibleBottom = backgroundVisibleBottomPx.coerceIn(1, bitmap.height)
                 val artTop = backgroundArtTop(bitmap)
                 val artHeight = (visibleBottom - artTop).coerceAtLeast(1)
-                val sourceRect = Rect(0, artTop, bitmap.width, visibleBottom)
+                val sourceRect = panoramaFallbackSourceRect.apply {
+                    set(0, artTop, bitmap.width, visibleBottom)
+                }
 
                 val targetArtHeight = layout.backgroundArtHeightPx
                 val fallbackScale = targetArtHeight / artHeight.toFloat()
@@ -1702,13 +1706,18 @@ class PonyWallpaperService : WallpaperService() {
                         if (tileIndex % 2 != 0) {
                             canvas.scale(-1f, 1f, tileLeft + tileWidth / 2f, 0f)
                         }
-                        val destination = RectF(
+                        panoramaFallbackDestinationRect.set(
                             tileLeft - fallbackOverlap,
                             top - verticalOverlap,
                             tileLeft + tileWidth + fallbackOverlap,
                             groundY + verticalOverlap
                         )
-                        canvas.drawBitmap(bitmap, sourceRect, destination, backgroundPaint)
+                        canvas.drawBitmap(
+                            bitmap,
+                            sourceRect,
+                            panoramaFallbackDestinationRect,
+                            backgroundPaint
+                        )
                         if (saveCount >= 0) canvas.restoreToCount(saveCount)
                     }
                 }
