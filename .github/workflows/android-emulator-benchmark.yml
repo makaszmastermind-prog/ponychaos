@@ -1,4 +1,4 @@
-name: Pony Chaos Multi-Version One-Emulator Benchmark
+name: Pony Chaos Panorama Viewport Cache Benchmark
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   sequential-benchmark:
-    name: Compare versions on one Pixel emulator without uninstalling
+    name: Compare panorama cache variants on one Pixel emulator
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -34,29 +34,17 @@ jobs:
           ref: "7dabd3e55ad5003712dd666d98cfba597fe52132"
           path: versions/1.0.28
 
-      - name: Checkout Pony Chaos 1.0.29
-        uses: actions/checkout@v5
-        with:
-          ref: "12dc3038cf427987d5d1cdd585f70a72bdfe611f"
-          path: versions/1.0.29
-
-      - name: Checkout Pony Chaos 1.0.30
-        uses: actions/checkout@v5
-        with:
-          ref: "4865c88f8d82bd7d8552a2842316395c4f019ae9"
-          path: versions/1.0.30
-
       - name: Checkout Pony Chaos 1.0.31
         uses: actions/checkout@v5
         with:
           ref: "296fbbe343e25c35b67bae3f3f60eed5dab6bde5"
           path: versions/1.0.31
 
-      - name: Checkout Pony Chaos 1.0.32
+      - name: Checkout Pony Chaos 1.0.33 candidate
         uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
-          path: versions/1.0.32
+          path: versions/1.0.33
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -69,10 +57,10 @@ jobs:
       - name: Validate benchmark scripts
         run: python -m py_compile benchmark-harness/tools/benchmark_wallpaper_emulator.py benchmark-harness/tools/benchmark_versions_sequential.py
 
-      - name: Generate sprite sheets for each version
+      - name: Generate sprite sheets
         shell: bash
         run: |
-          for version in 1.0.28 1.0.29 1.0.30 1.0.31 1.0.32; do
+          for version in 1.0.28 1.0.31 1.0.33; do
             echo "Generating sprites for $version"
             python "versions/$version/tools/build_pony_sheets.py"
           done
@@ -97,11 +85,11 @@ jobs:
           gradle-version: "8.13"
           cache-provider: basic
 
-      - name: Build five APKs with isolated package IDs
+      - name: Build baseline, current and viewport-cache APKs
         shell: bash
         run: |
           mkdir -p apks
-          for spec in "1.0.28:bench28" "1.0.29:bench29" "1.0.30:bench30" "1.0.31:bench31" "1.0.32:bench32"; do
+          for spec in "1.0.28:bench28" "1.0.31:bench31" "1.0.33:bench33"; do
             IFS=: read -r version suffix <<< "$spec"
             gradle_file="versions/$version/app/build.gradle.kts"
             python -c "from pathlib import Path; p=Path('$gradle_file'); s=p.read_text(); old='applicationId = \"org.example.ponywallpaper\"'; new='applicationId = \"org.example.ponywallpaper.$suffix\"'; assert old in s, 'applicationId anchor missing in $version'; p.write_text(s.replace(old,new,1))"
@@ -117,7 +105,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run A/B/C/D/E/A sequence on one Android 15 Pixel 5 emulator
+      - name: Run A/B/C/A sequence on one Android 15 Pixel 5 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -129,7 +117,7 @@ jobs:
           heap-size: 512M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
-          script: python benchmark-harness/tools/benchmark_versions_sequential.py --version "1.0.28=org.example.ponywallpaper.bench28=apks/pony-chaos-1.0.28.apk" --version "1.0.29=org.example.ponywallpaper.bench29=apks/pony-chaos-1.0.29.apk" --version "1.0.30=org.example.ponywallpaper.bench30=apks/pony-chaos-1.0.30.apk" --version "1.0.31=org.example.ponywallpaper.bench31=apks/pony-chaos-1.0.31.apk" --version "1.0.32=org.example.ponywallpaper.bench32=apks/pony-chaos-1.0.32.apk" --version "1.0.28-repeat=org.example.ponywallpaper.bench28=apks/pony-chaos-1.0.28.apk"
+          script: python benchmark-harness/tools/benchmark_versions_sequential.py --version "1.0.28=org.example.ponywallpaper.bench28=apks/pony-chaos-1.0.28.apk" --version "1.0.31=org.example.ponywallpaper.bench31=apks/pony-chaos-1.0.31.apk" --version "1.0.33=org.example.ponywallpaper.bench33=apks/pony-chaos-1.0.33.apk" --version "1.0.28-repeat=org.example.ponywallpaper.bench28=apks/pony-chaos-1.0.28.apk"
 
       - name: Add sequential benchmark summary
         if: always()
@@ -138,11 +126,11 @@ jobs:
             cat emulator-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload sequential emulator diagnostics
+      - name: Upload viewport-cache benchmark diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pony-chaos-isolated-packages-benchmark-${{ github.run_number }}
+          name: pony-chaos-viewport-cache-benchmark-${{ github.run_number }}
           path: emulator-benchmark/
           if-no-files-found: warn
           retention-days: 14
