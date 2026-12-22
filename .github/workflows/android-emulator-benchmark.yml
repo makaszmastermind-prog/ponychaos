@@ -108,7 +108,7 @@ jobs:
             echo "Building $version with package org.example.ponywallpaper.$suffix"
             gradle --no-daemon -p "versions/$version" assembleDebug
             cp "versions/$version/app/build/outputs/apk/debug/app-debug.apk" "apks/pony-chaos-$version.apk"
-            aapt dump badging "apks/pony-chaos-$version.apk" | grep "package: name='org.example.ponywallpaper.$suffix'"
+            "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "apks/pony-chaos-$version.apk" | grep "package: name='org.example.ponywallpaper.$suffix'"
           done
 
       - name: Enable KVM
