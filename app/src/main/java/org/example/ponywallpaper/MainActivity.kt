@@ -3,8 +3,11 @@ package org.example.ponywallpaper
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.WallpaperManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -43,6 +46,8 @@ import kotlin.math.max
 /** Shared preference names and defaults used by the activity and wallpaper service. */
 internal object WallpaperPrefs {
     const val PREFS_NAME = "pony_wallpaper_settings"
+    const val ACTION_SETTINGS_CHANGED = "org.example.ponywallpaper.action.WALLPAPER_SETTINGS_CHANGED"
+    const val ACTION_PERFORMANCE_STATS_CHANGED = "org.example.ponywallpaper.action.PERFORMANCE_STATS_CHANGED"
 
     const val KEY_SCROLL_SPEED_DP_PER_SECOND = "scroll_speed_dp_s"
     const val KEY_PONY_SIZE_PERCENT = "pony_size_percent"
@@ -108,6 +113,16 @@ internal object WallpaperPrefs {
 class MainActivity : Activity() {
 
     private val uiHandler = Handler(Looper.getMainLooper())
+    private var latestPerformanceStats: Bundle? = null
+    private var performanceStatsReceiverRegistered = false
+    private val performanceStatsReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != WallpaperPrefs.ACTION_PERFORMANCE_STATS_CHANGED) return
+            latestPerformanceStats = intent.extras?.let { Bundle(it) }
+            updateStats()
+        }
+    }
+
     private val preferences by lazy {
         getSharedPreferences(WallpaperPrefs.PREFS_NAME, MODE_PRIVATE)
     }
@@ -222,7 +237,7 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(22), dp(8), dp(8))
         }, matchWrap())
 
-        content.addView(makeText("Версия 1.0.18", 12f, centered = true).apply {
+        content.addView(makeText("Версия 1.0.19", 12f, centered = true).apply {
             setTextColor(Color.rgb(130, 145, 155))
         }, matchWrap())
 
@@ -371,7 +386,8 @@ class MainActivity : Activity() {
                 WallpaperPrefs.DEFAULT_FIREWORKS_ENABLED
             )
             setOnCheckedChangeListener { _, checked ->
-                preferences.edit().putBoolean(WallpaperPrefs.KEY_FIREWORKS_ENABLED, checked).apply()
+                preferences.edit().putBoolean(WallpaperPrefs.KEY_FIREWORKS_ENABLED, checked).commit()
+                notifyWallpaperServiceSettingsChanged()
             }
         }
         content.addView(fireworksSwitch, matchWrap())
@@ -491,6 +507,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        registerPerformanceStatsReceiver()
         uiHandler.removeCallbacks(statsUpdater)
         updateStats()
         uiHandler.postDelayed(statsUpdater, 1000L)
@@ -498,7 +515,31 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         uiHandler.removeCallbacks(statsUpdater)
+        unregisterPerformanceStatsReceiver()
+        latestPerformanceStats = null
         super.onPause()
+    }
+
+    private fun registerPerformanceStatsReceiver() {
+        if (performanceStatsReceiverRegistered) return
+        val filter = IntentFilter(WallpaperPrefs.ACTION_PERFORMANCE_STATS_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(performanceStatsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(performanceStatsReceiver, filter)
+        }
+        performanceStatsReceiverRegistered = true
+    }
+
+    private fun unregisterPerformanceStatsReceiver() {
+        if (!performanceStatsReceiverRegistered) return
+        try {
+            unregisterReceiver(performanceStatsReceiver)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not unregister performance stats receiver", error)
+        }
+        performanceStatsReceiverRegistered = false
     }
 
     @Suppress("DEPRECATION")
@@ -606,7 +647,8 @@ class MainActivity : Activity() {
                 preferences.edit()
                     .remove(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE)
                     .putString(WallpaperPrefs.KEY_BACKGROUND_ASSET, assetName)
-                    .apply()
+                    .commit()
+                notifyWallpaperServiceSettingsChanged()
                 if (!previousCustom.isNullOrBlank()) {
                     File(File(filesDir, "backgrounds"), previousCustom).delete()
                 }
@@ -724,7 +766,8 @@ class MainActivity : Activity() {
                 val previousFileName = preferences.getString(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE, null)
                 preferences.edit()
                     .putString(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE, result)
-                    .apply()
+                    .commit()
+                notifyWallpaperServiceSettingsChanged()
                 if (!previousFileName.isNullOrBlank() && previousFileName != result) {
                     File(folder, previousFileName).delete()
                 }
@@ -795,7 +838,8 @@ class MainActivity : Activity() {
         preferences.edit()
             .remove(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE)
             .putString(WallpaperPrefs.KEY_BACKGROUND_ASSET, WallpaperPrefs.DEFAULT_BACKGROUND_ASSET)
-            .apply()
+            .commit()
+        notifyWallpaperServiceSettingsChanged()
         if (!customFileName.isNullOrBlank()) File(folder, customFileName).delete()
         updateBackgroundPreview(WallpaperPrefs.DEFAULT_BACKGROUND_ASSET)
         updateSettingsStatus()
@@ -865,7 +909,8 @@ class MainActivity : Activity() {
             .putString(WallpaperPrefs.KEY_FIREWORK_STYLE, WallpaperPrefs.DEFAULT_FIREWORK_STYLE)
             .putFloat(WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT, WallpaperPrefs.DEFAULT_FIREWORK_SIZE_PERCENT)
             .putFloat(WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT, WallpaperPrefs.DEFAULT_FIREWORK_INTENSITY_PERCENT)
-            .apply()
+            .commit()
+        notifyWallpaperServiceSettingsChanged()
         if (!oldCustomBackground.isNullOrBlank()) {
             File(File(filesDir, "backgrounds"), oldCustomBackground).delete()
         }
@@ -947,7 +992,8 @@ class MainActivity : Activity() {
             .putString(WallpaperPrefs.KEY_FIREWORK_STYLE, fireworkStyle)
             .putFloat(WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT, fireworkSize)
             .putFloat(WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT, fireworkIntensity)
-            .apply()
+            .commit()
+        notifyWallpaperServiceSettingsChanged()
 
         updateSettingsStatus()
         Toast.makeText(this, "Настройки Pony Chaos применены", Toast.LENGTH_SHORT).show()
@@ -959,6 +1005,83 @@ class MainActivity : Activity() {
 
     private fun showInvalid(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun notifyWallpaperServiceSettingsChanged() {
+        val intent = Intent(WallpaperPrefs.ACTION_SETTINGS_CHANGED).setPackage(packageName).apply {
+            putExtra(
+                WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
+                preferences.getFloat(
+                    WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
+                    WallpaperPrefs.DEFAULT_SCROLL_SPEED_DP_PER_SECOND
+                )
+            )
+            putExtra(
+                WallpaperPrefs.KEY_PONY_SIZE_PERCENT,
+                preferences.getFloat(WallpaperPrefs.KEY_PONY_SIZE_PERCENT, WallpaperPrefs.DEFAULT_PONY_SIZE_PERCENT)
+            )
+            putExtra(
+                WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
+                preferences.getFloat(
+                    WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
+                    WallpaperPrefs.DEFAULT_PONY_ANIMATION_SPEED_PERCENT
+                )
+            )
+            putExtra(
+                WallpaperPrefs.KEY_BACKGROUND_ASSET,
+                preferences.getString(
+                    WallpaperPrefs.KEY_BACKGROUND_ASSET,
+                    WallpaperPrefs.DEFAULT_BACKGROUND_ASSET
+                ) ?: WallpaperPrefs.DEFAULT_BACKGROUND_ASSET
+            )
+            putExtra(
+                WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE,
+                preferences.getString(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE, null) ?: ""
+            )
+            putExtra(
+                WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE,
+                preferences.getString(
+                    WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE,
+                    WallpaperPrefs.DEFAULT_CUSTOM_BACKGROUND_FIT_MODE
+                ) ?: WallpaperPrefs.DEFAULT_CUSTOM_BACKGROUND_FIT_MODE
+            )
+            putExtra(
+                WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
+                preferences.getFloat(
+                    WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
+                    WallpaperPrefs.DEFAULT_BACKGROUND_SIZE_PERCENT
+                )
+            )
+            putExtra(
+                WallpaperPrefs.KEY_FIREWORKS_ENABLED,
+                preferences.getBoolean(
+                    WallpaperPrefs.KEY_FIREWORKS_ENABLED,
+                    WallpaperPrefs.DEFAULT_FIREWORKS_ENABLED
+                )
+            )
+            putExtra(
+                WallpaperPrefs.KEY_FIREWORK_STYLE,
+                preferences.getString(
+                    WallpaperPrefs.KEY_FIREWORK_STYLE,
+                    WallpaperPrefs.DEFAULT_FIREWORK_STYLE
+                ) ?: WallpaperPrefs.DEFAULT_FIREWORK_STYLE
+            )
+            putExtra(
+                WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT,
+                preferences.getFloat(
+                    WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT,
+                    WallpaperPrefs.DEFAULT_FIREWORK_SIZE_PERCENT
+                )
+            )
+            putExtra(
+                WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT,
+                preferences.getFloat(
+                    WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT,
+                    WallpaperPrefs.DEFAULT_FIREWORK_INTENSITY_PERCENT
+                )
+            )
+        }
+        sendBroadcast(intent)
     }
 
     private fun updateSettingsStatus() {
@@ -1025,7 +1148,9 @@ class MainActivity : Activity() {
     private fun updateStats() {
         if (!::statsView.isInitialized) return
 
-        val updatedAt = preferences.getLong(WallpaperPrefs.KEY_DEBUG_STATS_UPDATED_AT, 0L)
+        val liveStats = latestPerformanceStats
+        val updatedAt = liveStats?.getLong(WallpaperPrefs.KEY_DEBUG_STATS_UPDATED_AT)
+            ?: preferences.getLong(WallpaperPrefs.KEY_DEBUG_STATS_UPDATED_AT, 0L)
         if (updatedAt == 0L) {
             statsView.text = "Открой предпросмотр или установи обои на рабочий стол. " +
                 "Статистика появится после нескольких секунд работы."
@@ -1034,16 +1159,26 @@ class MainActivity : Activity() {
 
         val now = SystemClock.uptimeMillis()
         val ageSeconds = ((now - updatedAt).coerceAtLeast(0L)) / 1000L
-        val mode = preferences.getString(WallpaperPrefs.KEY_DEBUG_MODE, "—") ?: "—"
-        val fps = preferences.getFloat(WallpaperPrefs.KEY_DEBUG_FPS, -1f)
-        val renderMs = preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_RENDER_MS, -1f)
-        val lockMs = preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_LOCK_MS, -1f)
-        val sceneMs = preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS, -1f)
-        val postMs = preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, -1f)
-        val canvasMode = preferences.getString(WallpaperPrefs.KEY_DEBUG_CANVAS_MODE, "—") ?: "—"
-        val refreshRate = preferences.getFloat(WallpaperPrefs.KEY_DEBUG_REFRESH_RATE_HZ, -1f)
-        val activePonies = preferences.getInt(WallpaperPrefs.KEY_DEBUG_ACTIVE_PONIES, 0)
-        val dropped = preferences.getLong(WallpaperPrefs.KEY_DEBUG_DROPPED_FRAMES, 0L)
+        val mode = liveStats?.getString(WallpaperPrefs.KEY_DEBUG_MODE)
+            ?: preferences.getString(WallpaperPrefs.KEY_DEBUG_MODE, "—") ?: "—"
+        val fps = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_FPS)
+            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_FPS, -1f)
+        val renderMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_RENDER_MS)
+            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_RENDER_MS, -1f)
+        val lockMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_LOCK_MS)
+            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_LOCK_MS, -1f)
+        val sceneMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS)
+            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS, -1f)
+        val postMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS)
+            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, -1f)
+        val canvasMode = liveStats?.getString(WallpaperPrefs.KEY_DEBUG_CANVAS_MODE)
+            ?: preferences.getString(WallpaperPrefs.KEY_DEBUG_CANVAS_MODE, "—") ?: "—"
+        val refreshRate = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_REFRESH_RATE_HZ)
+            ?: preferences.getFloat(WallpaperPrefs.KEY_DEBUG_REFRESH_RATE_HZ, -1f)
+        val activePonies = liveStats?.getInt(WallpaperPrefs.KEY_DEBUG_ACTIVE_PONIES)
+            ?: preferences.getInt(WallpaperPrefs.KEY_DEBUG_ACTIVE_PONIES, 0)
+        val dropped = liveStats?.getLong(WallpaperPrefs.KEY_DEBUG_DROPPED_FRAMES)
+            ?: preferences.getLong(WallpaperPrefs.KEY_DEBUG_DROPPED_FRAMES, 0L)
 
         statsView.text = "Режим: $mode\n" +
             "Частота экрана: ${if (refreshRate > 0f) formatNumber(refreshRate) + " Гц" else "—"}\n" +
