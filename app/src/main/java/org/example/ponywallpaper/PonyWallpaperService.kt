@@ -13,6 +13,8 @@ import android.graphics.LinearGradient
 import android.graphics.Movie
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -279,6 +281,10 @@ class PonyWallpaperService : WallpaperService() {
         private var panoramaCacheHeight = 0
         private var panoramaCacheUnavailable = false
         private val panoramaBlitPaint = Paint()
+        // Opaque panoramas do not need SRC_OVER alpha blending on every pixel.
+        private val panoramaOpaqueBlitPaint = Paint().apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+        }
         // Reused rectangles for viewport-only blits from the mirrored panorama pair.
         private val panoramaPairSourceRect = Rect()
         private val panoramaPairDestinationRect = RectF()
@@ -1646,6 +1652,13 @@ class PonyWallpaperService : WallpaperService() {
 
                 val panoramaStartedNs = SystemClock.elapsedRealtimeNanos()
                 if (panorama != null) {
+                    // SRC avoids per-pixel SRC_OVER blending only when the cached bitmap
+                    // is guaranteed opaque. Transparent fallback caches keep SRC_OVER.
+                    val panoramaPaint = if (panorama.hasAlpha()) {
+                        panoramaBlitPaint
+                    } else {
+                        panoramaOpaqueBlitPaint
+                    }
                     // Draw only the portion of the mirrored pair visible in the viewport.
                     // This avoids per-frame Canvas mirror transforms and avoids submitting
                     // the off-screen half of the oversized cache bitmap.
@@ -1667,7 +1680,7 @@ class PonyWallpaperService : WallpaperService() {
                         panorama,
                         panoramaPairSourceRect,
                         panoramaPairDestinationRect,
-                        panoramaBlitPaint
+                        panoramaPaint
                     )
 
                     var destinationLeft = firstSourceWidth.toFloat() - subPixelOffset
@@ -1687,7 +1700,7 @@ class PonyWallpaperService : WallpaperService() {
                             panorama,
                             panoramaPairSourceRect,
                             panoramaPairDestinationRect,
-                            panoramaBlitPaint
+                            panoramaPaint
                         )
                         destinationLeft += sourceWidth
                     }
@@ -1817,17 +1830,10 @@ class PonyWallpaperService : WallpaperService() {
             return try {
                 val baseColor = bitmap.getPixel(bitmap.width / 2, 0)
                 val flattenToOpaque = Color.alpha(baseColor) == 255
-                // The built-in panorama is flattened to an opaque bitmap below.
-                // RGB_565 halves its memory footprint and per-frame pixel bandwidth.
-                val cacheConfig = if (flattenToOpaque) {
-                    Bitmap.Config.RGB_565
-                } else {
-                    Bitmap.Config.ARGB_8888
-                }
                 val prepared = Bitmap.createBitmap(
                     pairWidth.toInt(),
                     targetHeight,
-                    cacheConfig
+                    Bitmap.Config.ARGB_8888
                 ).apply { density = Bitmap.DENSITY_NONE }
                 val pairCanvas = Canvas(prepared)
                 if (flattenToOpaque) {
@@ -1859,7 +1865,7 @@ class PonyWallpaperService : WallpaperService() {
                 Log.i(
                     TAG,
                     "Viewport panorama pair ready: ${pairWidth}x${targetHeight}, " +
-                        "config=${prepared.config}, opaque=${flattenToOpaque}, prepared in " +
+                        "config=ARGB_8888, opaque=${flattenToOpaque}, prepared in " +
                         "${(SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000f} ms"
                 )
                 prepared

@@ -1,4 +1,4 @@
-name: Pony Chaos RGB565 Panorama Cache Benchmark
+name: Pony Chaos Opaque Panorama SRC Benchmark
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   sequential-benchmark:
-    name: Compare opaque RGB565 cache with 1.0.33
+    name: Compare opaque SRC blit with 1.0.33 baseline
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -34,11 +34,11 @@ jobs:
           ref: "e47f906cb41266376d28b5f5eddba912f50902a4"
           path: versions/1.0.33
 
-      - name: Checkout 1.0.35 candidate
+      - name: Checkout 1.0.36 candidate
         uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
-          path: versions/1.0.35
+          path: versions/1.0.36
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -54,7 +54,7 @@ jobs:
       - name: Generate sprite sheets
         shell: bash
         run: |
-          for version in 1.0.33 1.0.35; do
+          for version in 1.0.33 1.0.36; do
             echo "Generating sprites for $version"
             python "versions/$version/tools/build_pony_sheets.py"
           done
@@ -83,7 +83,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p apks
-          for spec in "1.0.33:bench33" "1.0.35:bench35"; do
+          for spec in "1.0.33:bench33" "1.0.36:bench36"; do
             IFS=: read -r version suffix <<< "$spec"
             gradle_file="versions/$version/app/build.gradle.kts"
             python -c "from pathlib import Path; p=Path('$gradle_file'); s=p.read_text(); old='applicationId = \"org.example.ponywallpaper\"'; new='applicationId = \"org.example.ponywallpaper.$suffix\"'; assert old in s, 'applicationId anchor missing in $version'; p.write_text(s.replace(old,new,1))"
@@ -111,7 +111,7 @@ jobs:
           heap-size: 512M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
-          script: python benchmark-harness/tools/benchmark_versions_sequential.py --version "1.0.33=org.example.ponywallpaper.bench33=apks/pony-chaos-1.0.33.apk" --version "1.0.35=org.example.ponywallpaper.bench35=apks/pony-chaos-1.0.35.apk" --version "1.0.33-repeat=org.example.ponywallpaper.bench33=apks/pony-chaos-1.0.33.apk" --version "1.0.35-repeat=org.example.ponywallpaper.bench35=apks/pony-chaos-1.0.35.apk"
+          script: python benchmark-harness/tools/benchmark_versions_sequential.py --version "1.0.33=org.example.ponywallpaper.bench33=apks/pony-chaos-1.0.33.apk" --version "1.0.36=org.example.ponywallpaper.bench36=apks/pony-chaos-1.0.36.apk" --version "1.0.33-repeat=org.example.ponywallpaper.bench33=apks/pony-chaos-1.0.33.apk" --version "1.0.36-repeat=org.example.ponywallpaper.bench36=apks/pony-chaos-1.0.36.apk"
 
       - name: Add sequential benchmark summary
         if: always()
@@ -120,11 +120,11 @@ jobs:
             cat emulator-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload RGB565 benchmark diagnostics
+      - name: Upload opaque SRC benchmark diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pony-chaos-rgb565-benchmark-${{ github.run_number }}
+          name: pony-chaos-opaque-src-benchmark-${{ github.run_number }}
           path: emulator-benchmark/
           if-no-files-found: warn
           retention-days: 14
