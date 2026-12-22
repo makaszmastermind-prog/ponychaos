@@ -1815,6 +1815,8 @@ class PonyWallpaperService : WallpaperService() {
 
             val startedNs = SystemClock.elapsedRealtimeNanos()
             return try {
+                val baseColor = bitmap.getPixel(bitmap.width / 2, 0)
+                val flattenToOpaque = Color.alpha(baseColor) == 255
                 // The built-in panorama is flattened to an opaque bitmap below.
                 // RGB_565 halves its memory footprint and per-frame pixel bandwidth.
                 val cacheConfig = if (flattenToOpaque) {
@@ -1828,8 +1830,6 @@ class PonyWallpaperService : WallpaperService() {
                     cacheConfig
                 ).apply { density = Bitmap.DENSITY_NONE }
                 val pairCanvas = Canvas(prepared)
-                val baseColor = bitmap.getPixel(bitmap.width / 2, 0)
-                val flattenToOpaque = Color.alpha(baseColor) == 255
                 if (flattenToOpaque) {
                     pairCanvas.drawColor(baseColor)
                 }
