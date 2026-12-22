@@ -36,7 +36,7 @@ jobs:
       - name: Checkout stable Canvas baseline 1.0.38
         uses: actions/checkout@v5
         with:
-          ref: "7a88fb73869ec7f1789979c646db5812ef072835"
+          ref: "9458adaa9b176861e01086c4b3ac3ac829d79a27"
           path: versions/canvas
 
       - name: Checkout experimental OpenGL ES candidate
