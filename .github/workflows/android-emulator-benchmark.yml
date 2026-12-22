@@ -1,0 +1,83 @@
+name: Pony Chaos Android Emulator Benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/miui-wallpaper-process
+    paths:
+      - "app/src/main/java/org/example/ponywallpaper/PonyWallpaperService.kt"
+      - "app/build.gradle.kts"
+      - "tools/build_pony_sheets.py"
+      - "tools/benchmark_wallpaper_emulator.py"
+      - ".github/workflows/android-emulator-benchmark.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  emulator-benchmark:
+    name: Build, run live wallpaper, collect renderer stats
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install sprite-cache dependency
+        run: python -m pip install --disable-pip-version-check Pillow
+      - name: Generate PNG sprite sheets
+        run: python tools/build_pony_sheets.py
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.13"
+          cache-provider: basic
+      - name: Build debug APK
+        run: gradle --no-daemon clean assembleDebug
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Pony Chaos on Android 15 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          cores: 4
+          ram-size: 4G
+          heap-size: 512M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
+          script: python tools/benchmark_wallpaper_emulator.py --apk app/build/outputs/apk/debug/app-debug.apk
+      - name: Add benchmark summary to workflow
+        if: always()
+        run: |
+          if [ -f emulator-benchmark/summary.md ]; then
+            cat emulator-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pony-chaos-emulator-benchmark
+          path: emulator-benchmark/
+          if-no-files-found: warn
+          retention-days: 14
