@@ -298,6 +298,9 @@ class PonyWallpaperService : WallpaperService() {
             isAntiAlias = true
         }
         private val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val panoramaBasePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+            style = Paint.Style.FILL
+        }
 
         // Snow below the panorama is drawn as procedural vector paths. These are
         // deliberately smooth vector shapes, while the pony sprites remain pixel-sharp.
@@ -1615,15 +1618,21 @@ class PonyWallpaperService : WallpaperService() {
 
                 val targetArtHeight = layout.backgroundArtHeightPx
                 val fallbackScale = targetArtHeight / artHeight.toFloat()
-                // The panorama cache is a two-tile seamless strip: normal + mirror.
-                val tileWidth = panorama?.let { it.width / 2f } ?: bitmap.width * fallbackScale
+                // Keep one scaled cache tile; mirror it only when the tile is visible.
+                val tileWidth = panorama?.width?.toFloat() ?: bitmap.width * fallbackScale
                 val tileHeight = panorama?.height?.toFloat() ?: targetArtHeight
                 val top = groundY - tileHeight
                 val verticalOverlap = if (panorama == null) max(3f * layout.density, 2f) else 0f
 
                 val skyStartedNs = SystemClock.elapsedRealtimeNanos()
                 val skyColorAtTop = bitmap.getPixel(bitmap.width / 2, 0)
-                canvas.drawColor(skyColorAtTop)
+
+                // The former drawColor(skyColorAtTop) cleared the entire surface on
+                // every frame. The sky gradient covers the area above the panorama,
+                // while drawSnowdrifts() paints an opaque base below groundY. Only
+                // the panorama strip needs this flat underlay for transparent pixels.
+                panoramaBasePaint.color = skyColorAtTop
+                canvas.drawRect(0f, top.coerceAtLeast(0f), width, groundY, panoramaBasePaint)
                 skyPaint.shader = skyGradient
                 canvas.drawRect(0f, 0f, width, top.coerceAtLeast(0f), skyPaint)
                 skyPaint.shader = null
@@ -1632,46 +1641,37 @@ class PonyWallpaperService : WallpaperService() {
 
                 val scrollSpeed = scrollSpeedDpPerSecond * layout.density
                 val rawOffset = (elapsedMs / 1000f) * scrollSpeed + launcherPageShift
-                val loopWidth = if (panorama != null) {
-                    panorama.width.toFloat()
-                } else {
-                    tileWidth * 2f
-                }
+                val loopWidth = tileWidth * 2f
                 val offset = ((rawOffset % loopWidth) + loopWidth) % loopWidth
 
                 val panoramaStartedNs = SystemClock.elapsedRealtimeNanos()
-                if (panorama != null) {
-                    // The cache already contains one normal tile followed by its
-                    // mirrored copy. Drawing this pair as one bitmap avoids a
-                    // per-frame negative Canvas scale at the panorama join.
-                    val pairWidth = panorama.width.toFloat()
-                    val firstPair = floor(-offset / pairWidth).toInt()
-                    val lastPair = kotlin.math.ceil((width - offset) / pairWidth).toInt() - 1
-                    for (pairIndex in firstPair..lastPair) {
-                        val pairLeft = pairIndex * pairWidth + offset
-                        canvas.drawBitmap(panorama, pairLeft, top, panoramaBlitPaint)
-                    }
+                // Submit only tiles that intersect the viewport. The cached bitmap is
+                // a single tile; odd tiles are mirrored with a lightweight canvas scale.
+                val firstTile = floor(-offset / tileWidth).toInt()
+                val lastTile = kotlin.math.ceil((width - offset) / tileWidth).toInt() - 1
+                val fallbackOverlap = if (panorama == null) {
+                    SEAM_OVERLAP_DP * resources.displayMetrics.density
                 } else {
-                    // Keep a one-tile safety margin for the direct-render fallback;
-                    // filtered edges can otherwise expose a hairline at the surface.
-                    val overlap = SEAM_OVERLAP_DP * resources.displayMetrics.density
-                    val firstTile = floor(-offset / tileWidth).toInt() - 1
-                    val lastTile = floor((width - offset) / tileWidth).toInt() + 1
-                    for (tileIndex in firstTile..lastTile) {
-                        val tileLeft = tileIndex * tileWidth + offset
-                        val saveCount = canvas.save()
-                        if (tileIndex % 2 != 0) {
-                            canvas.scale(-1f, 1f, tileLeft + tileWidth / 2f, 0f)
-                        }
+                    0f
+                }
+                for (tileIndex in firstTile..lastTile) {
+                    val tileLeft = tileIndex * tileWidth + offset
+                    val saveCount = if (tileIndex % 2 != 0) canvas.save() else -1
+                    if (tileIndex % 2 != 0) {
+                        canvas.scale(-1f, 1f, tileLeft + tileWidth / 2f, 0f)
+                    }
+                    if (panorama != null) {
+                        canvas.drawBitmap(panorama, tileLeft, top, panoramaBlitPaint)
+                    } else {
                         val destination = RectF(
-                            tileLeft - overlap,
+                            tileLeft - fallbackOverlap,
                             top - verticalOverlap,
-                            tileLeft + tileWidth + overlap,
+                            tileLeft + tileWidth + fallbackOverlap,
                             groundY + verticalOverlap
                         )
                         canvas.drawBitmap(bitmap, sourceRect, destination, backgroundPaint)
-                        canvas.restoreToCount(saveCount)
                     }
+                    if (saveCount >= 0) canvas.restoreToCount(saveCount)
                 }
                 lastPanoramaDrawMs =
                     (SystemClock.elapsedRealtimeNanos() - panoramaStartedNs) / 1_000_000f
@@ -1763,58 +1763,40 @@ class PonyWallpaperService : WallpaperService() {
             panoramaCacheWidth = targetWidth
             panoramaCacheHeight = targetHeight
 
-            // Store both mirrored halves in one strip so every frame is a plain
-            // bitmap blit. The pair is capped separately to avoid oversized allocations.
-            val pairWidth = targetWidth.toLong() * 2L
-            val pairPixelCount = pairWidth * targetHeight.toLong()
-            if (pairWidth > Int.MAX_VALUE || pairPixelCount > MAX_PANORAMA_PAIR_CACHE_PIXELS) {
+            val pixelCount = targetWidth.toLong() * targetHeight.toLong()
+            if (pixelCount > MAX_PANORAMA_CACHE_PIXELS) {
                 panoramaCacheUnavailable = true
-                Log.w(
-                    TAG,
-                    "Mirrored panorama pair skipped: ${pairWidth}x${targetHeight} " +
-                        "exceeds cache pixel limit"
-                )
+                Log.w(TAG, "Panorama cache skipped: ${targetWidth}x${targetHeight} exceeds pixel limit")
                 return null
             }
 
             val startedNs = SystemClock.elapsedRealtimeNanos()
             return try {
+                // A single ARGB_8888 tile uses half the memory of the mirrored pair.
                 val prepared = Bitmap.createBitmap(
-                    pairWidth.toInt(),
+                    targetWidth,
                     targetHeight,
                     Bitmap.Config.ARGB_8888
                 ).apply { density = Bitmap.DENSITY_NONE }
-                val pairCanvas = Canvas(prepared)
-                val sourceRect = Rect(0, artTop, bitmap.width, visibleBottom)
-                pairCanvas.drawBitmap(
+                Canvas(prepared).drawBitmap(
                     bitmap,
-                    sourceRect,
+                    Rect(0, artTop, bitmap.width, visibleBottom),
                     Rect(0, 0, targetWidth, targetHeight),
                     backgroundPaint
                 )
-                val mirrorSave = pairCanvas.save()
-                pairCanvas.scale(-1f, 1f, targetWidth * 1.5f, 0f)
-                pairCanvas.drawBitmap(
-                    bitmap,
-                    sourceRect,
-                    Rect(targetWidth, 0, targetWidth * 2, targetHeight),
-                    backgroundPaint
-                )
-                pairCanvas.restoreToCount(mirrorSave)
-
                 panoramaCacheBitmap = prepared
                 Log.i(
                     TAG,
-                    "Mirrored panorama pair ready: ${pairWidth}x${targetHeight}, config=ARGB_8888, " +
+                    "Panorama cache ready: ${targetWidth}x${targetHeight}, config=ARGB_8888, " +
                         "prepared in ${(SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000f} ms"
                 )
                 prepared
             } catch (error: RuntimeException) {
-                Log.w(TAG, "Panorama pair cache creation failed; using direct rendering", error)
+                Log.w(TAG, "Panorama cache creation failed; using direct rendering", error)
                 panoramaCacheUnavailable = true
                 null
             } catch (error: OutOfMemoryError) {
-                Log.w(TAG, "Not enough memory for panorama pair cache; using direct rendering", error)
+                Log.w(TAG, "Not enough memory for panorama cache; using direct rendering", error)
                 panoramaCacheUnavailable = true
                 null
             }
@@ -2014,7 +1996,7 @@ class PonyWallpaperService : WallpaperService() {
     private companion object {
         private const val TAG = "PonyChaos"
         private const val MAX_CUSTOM_BACKGROUND_EDGE = 3072
-        private const val MAX_PANORAMA_PAIR_CACHE_PIXELS = 8_500_000L
+        private const val MAX_PANORAMA_CACHE_PIXELS = 8_000_000L
         private const val FRAME_INTERVAL_MS = 16L
         private const val DEFAULT_BACKGROUND_ART_TOP_FRACTION = 270f / 512f
 
