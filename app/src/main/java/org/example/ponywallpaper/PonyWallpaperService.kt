@@ -1642,7 +1642,8 @@ class PonyWallpaperService : WallpaperService() {
                 val scrollSpeed = scrollSpeedDpPerSecond * layout.density
                 val rawOffset = (elapsedMs / 1000f) * scrollSpeed + launcherPageShift
                 val loopWidth = if (panorama != null) panorama.width.toFloat() else tileWidth * 2f
-                val offset = ((rawOffset % loopWidth) + loopWidth) % loopWidth
+                val rawLoopOffset = rawOffset % loopWidth
+                val offset = if (rawLoopOffset < 0f) rawLoopOffset + loopWidth else rawLoopOffset
 
                 val panoramaStartedNs = SystemClock.elapsedRealtimeNanos()
                 if (panorama != null) {
