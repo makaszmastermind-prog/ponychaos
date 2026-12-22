@@ -1375,6 +1375,7 @@ class PonyWallpaperService : WallpaperService() {
             val bitmap = backgroundBitmap ?: return
             if (isCustomBackground) {
                 skyGradient = null
+                skyPaint.shader = null
                 skyGradientHeight = layout.heightPx
                 skyGradientEndY = 0f
                 skyGradientBackgroundAsset = activeBackgroundAsset
@@ -1392,6 +1393,7 @@ class PonyWallpaperService : WallpaperService() {
                 lowerSkyColor,
                 Shader.TileMode.CLAMP
             )
+            skyPaint.shader = skyGradient
             skyGradientHeight = layout.heightPx
             skyGradientEndY = gradientEndY
             skyGradientBackgroundAsset = activeBackgroundAsset
@@ -1633,9 +1635,7 @@ class PonyWallpaperService : WallpaperService() {
                     panoramaBasePaint.color = skyColorAtTop
                     canvas.drawRect(0f, top.coerceAtLeast(0f), width, groundY, panoramaBasePaint)
                 }
-                skyPaint.shader = skyGradient
                 canvas.drawRect(0f, 0f, width, top.coerceAtLeast(0f), skyPaint)
-                skyPaint.shader = null
                 lastSkyDrawMs =
                     (SystemClock.elapsedRealtimeNanos() - skyStartedNs) / 1_000_000f
 
