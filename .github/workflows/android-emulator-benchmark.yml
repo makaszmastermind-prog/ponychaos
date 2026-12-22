@@ -116,13 +116,7 @@ jobs:
           heap-size: 512M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
-          script: |
-            python benchmark-harness/tools/benchmark_versions_sequential.py \
-              --version "1.0.28=apks/pony-chaos-1.0.28.apk" \
-              --version "1.0.29=apks/pony-chaos-1.0.29.apk" \
-              --version "1.0.30=apks/pony-chaos-1.0.30.apk" \
-              --version "1.0.31=apks/pony-chaos-1.0.31.apk" \
-              --version "1.0.28-repeat=apks/pony-chaos-1.0.28.apk"
+          script: python benchmark-harness/tools/benchmark_versions_sequential.py --version "1.0.28=apks/pony-chaos-1.0.28.apk" --version "1.0.29=apks/pony-chaos-1.0.29.apk" --version "1.0.30=apks/pony-chaos-1.0.30.apk" --version "1.0.31=apks/pony-chaos-1.0.31.apk" --version "1.0.28-repeat=apks/pony-chaos-1.0.28.apk"
 
       - name: Add sequential benchmark summary
         if: always()
