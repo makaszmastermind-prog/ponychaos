@@ -174,6 +174,10 @@ class PonyWallpaperService : WallpaperService() {
             WallpaperPrefs.PREFS_NAME,
             Context.MODE_PRIVATE
         )
+        private val runtimeStatsPreferences = this@PonyWallpaperService.getSharedPreferences(
+            WallpaperPrefs.RUNTIME_STATS_PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
         private var scrollSpeedDpPerSecond = settingsPreferences.getFloat(
             WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
             WallpaperPrefs.DEFAULT_SCROLL_SPEED_DP_PER_SECOND
@@ -202,6 +206,40 @@ class PonyWallpaperService : WallpaperService() {
             WallpaperPrefs.MIN_BACKGROUND_SIZE_PERCENT,
             WallpaperPrefs.MAX_BACKGROUND_SIZE_PERCENT
         )
+        private var selectedBackgroundAsset = settingsPreferences.getString(
+            WallpaperPrefs.KEY_BACKGROUND_ASSET,
+            WallpaperPrefs.DEFAULT_BACKGROUND_ASSET
+        ) ?: WallpaperPrefs.DEFAULT_BACKGROUND_ASSET
+        private var customBackgroundFileName = settingsPreferences.getString(
+            WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE,
+            null
+        )
+        private var customBackgroundFitMode = settingsPreferences.getString(
+            WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE,
+            WallpaperPrefs.DEFAULT_CUSTOM_BACKGROUND_FIT_MODE
+        ) ?: WallpaperPrefs.DEFAULT_CUSTOM_BACKGROUND_FIT_MODE
+        private var fireworksEnabled = settingsPreferences.getBoolean(
+            WallpaperPrefs.KEY_FIREWORKS_ENABLED,
+            WallpaperPrefs.DEFAULT_FIREWORKS_ENABLED
+        )
+        private var fireworkStyle = settingsPreferences.getString(
+            WallpaperPrefs.KEY_FIREWORK_STYLE,
+            WallpaperPrefs.DEFAULT_FIREWORK_STYLE
+        ) ?: WallpaperPrefs.DEFAULT_FIREWORK_STYLE
+        private var fireworkSizePercent = settingsPreferences.getFloat(
+            WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT,
+            WallpaperPrefs.DEFAULT_FIREWORK_SIZE_PERCENT
+        ).coerceIn(
+            WallpaperPrefs.MIN_FIREWORK_SIZE_PERCENT,
+            WallpaperPrefs.MAX_FIREWORK_SIZE_PERCENT
+        )
+        private var fireworkIntensityPercent = settingsPreferences.getFloat(
+            WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT,
+            WallpaperPrefs.DEFAULT_FIREWORK_INTENSITY_PERCENT
+        ).coerceIn(
+            WallpaperPrefs.MIN_FIREWORK_INTENSITY_PERCENT,
+            WallpaperPrefs.MAX_FIREWORK_INTENSITY_PERCENT
+        )
         private var activeBackgroundAsset: String? = null
         private var isCustomBackground = false
         private var customBackgroundFillColor = Color.BLACK
@@ -214,69 +252,6 @@ class PonyWallpaperService : WallpaperService() {
         private var perfPostTotalMs = 0f
         private var perfDroppedFrameCount = 0L
         private var animationManifest: JSONObject? = null
-        private var suppressSettingsListenerUpdates = false
-
-        private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-            if (!suppressSettingsListenerUpdates) {
-                when (key) {
-                    WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND -> {
-                        scrollSpeedDpPerSecond = prefs.getFloat(
-                            WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
-                            WallpaperPrefs.DEFAULT_SCROLL_SPEED_DP_PER_SECOND
-                        ).coerceIn(
-                            WallpaperPrefs.MIN_SCROLL_SPEED_DP_PER_SECOND,
-                            WallpaperPrefs.MAX_SCROLL_SPEED_DP_PER_SECOND
-                        )
-                        Log.i(TAG, "Background speed changed: $scrollSpeedDpPerSecond dp/s")
-                        drawIfLoopIsIdle()
-                    }
-
-                    WallpaperPrefs.KEY_PONY_SIZE_PERCENT -> {
-                        ponySizePercent = prefs.getFloat(
-                            WallpaperPrefs.KEY_PONY_SIZE_PERCENT,
-                            WallpaperPrefs.DEFAULT_PONY_SIZE_PERCENT
-                        ).coerceIn(
-                            WallpaperPrefs.MIN_PONY_SIZE_PERCENT,
-                            WallpaperPrefs.MAX_PONY_SIZE_PERCENT
-                        )
-                        refreshSceneLayoutAndDraw()
-                    }
-
-                    WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT -> {
-                        ponyAnimationSpeedPercent = prefs.getFloat(
-                            WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
-                            WallpaperPrefs.DEFAULT_PONY_ANIMATION_SPEED_PERCENT
-                        ).coerceIn(
-                            WallpaperPrefs.MIN_PONY_ANIMATION_SPEED_PERCENT,
-                            WallpaperPrefs.MAX_PONY_ANIMATION_SPEED_PERCENT
-                        )
-                        drawIfLoopIsIdle()
-                    }
-
-                    WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT -> {
-                        backgroundSizePercent = prefs.getFloat(
-                            WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
-                            WallpaperPrefs.DEFAULT_BACKGROUND_SIZE_PERCENT
-                        ).coerceIn(
-                            WallpaperPrefs.MIN_BACKGROUND_SIZE_PERCENT,
-                            WallpaperPrefs.MAX_BACKGROUND_SIZE_PERCENT
-                        )
-                        refreshSceneLayoutAndDraw()
-                    }
-
-                    WallpaperPrefs.KEY_BACKGROUND_ASSET,
-                    WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE -> {
-                        reloadBackgroundBitmap()
-                        refreshSceneLayoutAndDraw()
-                    }
-
-                    WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE -> {
-                        drawIfLoopIsIdle()
-                    }
-                }
-            }
-        }
-
         private var backgroundBitmap: Bitmap? = null
         private var backgroundVisibleBottomPx = 0
         private var ponySprites: List<PonySprite> = emptyList()
@@ -439,7 +414,6 @@ class PonyWallpaperService : WallpaperService() {
 
         init {
             setTouchEventsEnabled(true)
-            settingsPreferences.registerOnSharedPreferenceChangeListener(settingsListener)
             loadAssets()
             registerUserPresentReceiver()
             registerSettingsSyncReceiver()
@@ -485,118 +459,70 @@ class PonyWallpaperService : WallpaperService() {
         }
 
         private fun applySettingsSnapshot(snapshot: Bundle) {
-            val customBackgroundFile = snapshot
-                .getString(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE)
-                .orEmpty()
-                .takeIf { it.matches(Regex("user_background_[0-9]+\\.(png|jpg)")) }
-
-            val editor = settingsPreferences.edit()
-                .putFloat(
-                    WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
-                    snapshot.getFloat(
-                        WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
-                        WallpaperPrefs.DEFAULT_SCROLL_SPEED_DP_PER_SECOND
-                    )
-                )
-                .putFloat(
-                    WallpaperPrefs.KEY_PONY_SIZE_PERCENT,
-                    snapshot.getFloat(WallpaperPrefs.KEY_PONY_SIZE_PERCENT, WallpaperPrefs.DEFAULT_PONY_SIZE_PERCENT)
-                )
-                .putFloat(
-                    WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
-                    snapshot.getFloat(
-                        WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
-                        WallpaperPrefs.DEFAULT_PONY_ANIMATION_SPEED_PERCENT
-                    )
-                )
-                .putString(
-                    WallpaperPrefs.KEY_BACKGROUND_ASSET,
-                    snapshot.getString(WallpaperPrefs.KEY_BACKGROUND_ASSET)
-                        ?: WallpaperPrefs.DEFAULT_BACKGROUND_ASSET
-                )
-                .putString(
-                    WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE,
-                    snapshot.getString(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE)
-                        ?: WallpaperPrefs.DEFAULT_CUSTOM_BACKGROUND_FIT_MODE
-                )
-                .putFloat(
-                    WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
-                    snapshot.getFloat(
-                        WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
-                        WallpaperPrefs.DEFAULT_BACKGROUND_SIZE_PERCENT
-                    )
-                )
-                .putBoolean(
-                    WallpaperPrefs.KEY_FIREWORKS_ENABLED,
-                    snapshot.getBoolean(
-                        WallpaperPrefs.KEY_FIREWORKS_ENABLED,
-                        WallpaperPrefs.DEFAULT_FIREWORKS_ENABLED
-                    )
-                )
-                .putString(
-                    WallpaperPrefs.KEY_FIREWORK_STYLE,
-                    snapshot.getString(WallpaperPrefs.KEY_FIREWORK_STYLE)
-                        ?: WallpaperPrefs.DEFAULT_FIREWORK_STYLE
-                )
-                .putFloat(
-                    WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT,
-                    snapshot.getFloat(
-                        WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT,
-                        WallpaperPrefs.DEFAULT_FIREWORK_SIZE_PERCENT
-                    )
-                )
-                .putFloat(
-                    WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT,
-                    snapshot.getFloat(
-                        WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT,
-                        WallpaperPrefs.DEFAULT_FIREWORK_INTENSITY_PERCENT
-                    )
-                )
-
-            if (customBackgroundFile == null) {
-                editor.remove(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE)
-            } else {
-                editor.putString(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE, customBackgroundFile)
-            }
-
-            suppressSettingsListenerUpdates = true
-            val saved = try {
-                editor.commit()
-            } finally {
-                suppressSettingsListenerUpdates = false
-            }
-            if (!saved) {
-                Log.e(TAG, "Could not persist settings snapshot from the main process")
-                return
-            }
-
-            scrollSpeedDpPerSecond = settingsPreferences.getFloat(
+            scrollSpeedDpPerSecond = snapshot.getFloat(
                 WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
                 WallpaperPrefs.DEFAULT_SCROLL_SPEED_DP_PER_SECOND
             ).coerceIn(
                 WallpaperPrefs.MIN_SCROLL_SPEED_DP_PER_SECOND,
                 WallpaperPrefs.MAX_SCROLL_SPEED_DP_PER_SECOND
             )
-            ponySizePercent = settingsPreferences.getFloat(
+            ponySizePercent = snapshot.getFloat(
                 WallpaperPrefs.KEY_PONY_SIZE_PERCENT,
                 WallpaperPrefs.DEFAULT_PONY_SIZE_PERCENT
             ).coerceIn(
                 WallpaperPrefs.MIN_PONY_SIZE_PERCENT,
                 WallpaperPrefs.MAX_PONY_SIZE_PERCENT
             )
-            ponyAnimationSpeedPercent = settingsPreferences.getFloat(
+            ponyAnimationSpeedPercent = snapshot.getFloat(
                 WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
                 WallpaperPrefs.DEFAULT_PONY_ANIMATION_SPEED_PERCENT
             ).coerceIn(
                 WallpaperPrefs.MIN_PONY_ANIMATION_SPEED_PERCENT,
                 WallpaperPrefs.MAX_PONY_ANIMATION_SPEED_PERCENT
             )
-            backgroundSizePercent = settingsPreferences.getFloat(
+            backgroundSizePercent = snapshot.getFloat(
                 WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
                 WallpaperPrefs.DEFAULT_BACKGROUND_SIZE_PERCENT
             ).coerceIn(
                 WallpaperPrefs.MIN_BACKGROUND_SIZE_PERCENT,
                 WallpaperPrefs.MAX_BACKGROUND_SIZE_PERCENT
+            )
+            selectedBackgroundAsset = snapshot.getString(WallpaperPrefs.KEY_BACKGROUND_ASSET)
+                ?.substringAfterLast('/')
+                ?.takeIf { it.isNotBlank() }
+                ?: WallpaperPrefs.DEFAULT_BACKGROUND_ASSET
+            customBackgroundFileName = snapshot
+                .getString(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE)
+                .orEmpty()
+                .takeIf { it.matches(Regex("user_background_[0-9]+\\.(png|jpg)")) }
+            customBackgroundFitMode = snapshot.getString(
+                WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE
+            )?.takeIf {
+                it == WallpaperPrefs.CUSTOM_BACKGROUND_FIT_CONTAIN ||
+                    it == WallpaperPrefs.CUSTOM_BACKGROUND_FIT_COVER
+            } ?: WallpaperPrefs.DEFAULT_CUSTOM_BACKGROUND_FIT_MODE
+            fireworksEnabled = snapshot.getBoolean(
+                WallpaperPrefs.KEY_FIREWORKS_ENABLED,
+                WallpaperPrefs.DEFAULT_FIREWORKS_ENABLED
+            )
+            fireworkStyle = when (snapshot.getString(WallpaperPrefs.KEY_FIREWORK_STYLE)) {
+                WallpaperPrefs.FIREWORK_STYLE_SPARKS -> WallpaperPrefs.FIREWORK_STYLE_SPARKS
+                WallpaperPrefs.FIREWORK_STYLE_MAGIC -> WallpaperPrefs.FIREWORK_STYLE_MAGIC
+                else -> WallpaperPrefs.FIREWORK_STYLE_STARBURST
+            }
+            fireworkSizePercent = snapshot.getFloat(
+                WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT,
+                WallpaperPrefs.DEFAULT_FIREWORK_SIZE_PERCENT
+            ).coerceIn(
+                WallpaperPrefs.MIN_FIREWORK_SIZE_PERCENT,
+                WallpaperPrefs.MAX_FIREWORK_SIZE_PERCENT
+            )
+            fireworkIntensityPercent = snapshot.getFloat(
+                WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT,
+                WallpaperPrefs.DEFAULT_FIREWORK_INTENSITY_PERCENT
+            ).coerceIn(
+                WallpaperPrefs.MIN_FIREWORK_INTENSITY_PERCENT,
+                WallpaperPrefs.MAX_FIREWORK_INTENSITY_PERCENT
             )
 
             reloadBackgroundBitmap()
@@ -744,10 +670,7 @@ class PonyWallpaperService : WallpaperService() {
                 .sorted()
 
         private fun loadBackground(): Bitmap? {
-            val customFileName = settingsPreferences.getString(
-                WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE,
-                null
-            )
+            val customFileName = customBackgroundFileName
             if (!customFileName.isNullOrBlank() &&
                 customFileName.matches(Regex("user_background_[0-9]+\\.(png|jpg)"))
             ) {
@@ -792,12 +715,7 @@ class PonyWallpaperService : WallpaperService() {
             isCustomBackground = false
             customBackgroundFillColor = Color.BLACK
             val available = listBackgroundAssetNames()
-            val preferred = settingsPreferences.getString(
-                WallpaperPrefs.KEY_BACKGROUND_ASSET,
-                WallpaperPrefs.DEFAULT_BACKGROUND_ASSET
-            )
-                ?.substringAfterLast('/')
-                ?.takeIf { it.isNotBlank() }
+            val preferred = selectedBackgroundAsset
 
             val candidates = (listOf(
                 preferred,
@@ -965,11 +883,7 @@ class PonyWallpaperService : WallpaperService() {
             super.onTouchEvent(event)
             if (event.actionMasked != MotionEvent.ACTION_DOWN) return
             if (!shouldRender()) return
-            if (!settingsPreferences.getBoolean(
-                    WallpaperPrefs.KEY_FIREWORKS_ENABLED,
-                    WallpaperPrefs.DEFAULT_FIREWORKS_ENABLED
-                )
-            ) return
+            if (!fireworksEnabled) return
 
             val x = event.x
             val y = event.y
@@ -982,24 +896,9 @@ class PonyWallpaperService : WallpaperService() {
 
         private fun addFireworkBurst(x: Float, y: Float) {
             val density = sceneLayout?.density ?: resources.displayMetrics.density
-            val style = settingsPreferences.getString(
-                WallpaperPrefs.KEY_FIREWORK_STYLE,
-                WallpaperPrefs.DEFAULT_FIREWORK_STYLE
-            ) ?: WallpaperPrefs.DEFAULT_FIREWORK_STYLE
-            val sizePercent = settingsPreferences.getFloat(
-                WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT,
-                WallpaperPrefs.DEFAULT_FIREWORK_SIZE_PERCENT
-            ).coerceIn(
-                WallpaperPrefs.MIN_FIREWORK_SIZE_PERCENT,
-                WallpaperPrefs.MAX_FIREWORK_SIZE_PERCENT
-            )
-            val intensityPercent = settingsPreferences.getFloat(
-                WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT,
-                WallpaperPrefs.DEFAULT_FIREWORK_INTENSITY_PERCENT
-            ).coerceIn(
-                WallpaperPrefs.MIN_FIREWORK_INTENSITY_PERCENT,
-                WallpaperPrefs.MAX_FIREWORK_INTENSITY_PERCENT
-            )
+            val style = fireworkStyle
+            val sizePercent = fireworkSizePercent
+            val intensityPercent = fireworkIntensityPercent
 
             val sizeScale = sizePercent / 100f
             val intensityScale = intensityPercent / 100f
@@ -1217,7 +1116,6 @@ class PonyWallpaperService : WallpaperService() {
                 }
                 userPresentReceiverRegistered = false
             }
-            settingsPreferences.unregisterOnSharedPreferenceChangeListener(settingsListener)
             backgroundBitmap?.recycle()
             backgroundBitmap = null
             ponySprites.forEach { sprite ->
@@ -1523,7 +1421,7 @@ class PonyWallpaperService : WallpaperService() {
                 val averageSceneMs = perfSceneDrawTotalMs / perfFrameCount.toFloat()
                 val averagePostMs = perfPostTotalMs / perfFrameCount.toFloat()
 
-                settingsPreferences.edit()
+                runtimeStatsPreferences.edit()
                     .putFloat(WallpaperPrefs.KEY_DEBUG_FPS, fps)
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_RENDER_MS, averageRenderMs)
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_LOCK_MS, averageLockMs)
@@ -1717,10 +1615,7 @@ class PonyWallpaperService : WallpaperService() {
             launcherPageShift: Float,
             density: Float
         ) {
-            val fitMode = settingsPreferences.getString(
-                WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE,
-                WallpaperPrefs.DEFAULT_CUSTOM_BACKGROUND_FIT_MODE
-            ) ?: WallpaperPrefs.DEFAULT_CUSTOM_BACKGROUND_FIT_MODE
+            val fitMode = customBackgroundFitMode
             val widthScale = surfaceWidth / bitmap.width.toFloat()
             val heightScale = surfaceHeight / bitmap.height.toFloat()
             val isContain = fitMode == WallpaperPrefs.CUSTOM_BACKGROUND_FIT_CONTAIN
