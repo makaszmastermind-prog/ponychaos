@@ -115,12 +115,7 @@ jobs:
           heap-size: 512M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
-          script: |
-            python benchmark-harness/tools/benchmark_versions_sequential.py --warmup-seconds 12 --measure-seconds 30 --sample-interval-seconds 2 \
-              --version "Canvas-1=org.example.ponywallpaper.benchcanvas=apks/pony-chaos-canvas.apk" \
-              --version "GLES-1=org.example.ponywallpaper.benchgles=apks/pony-chaos-opengles.apk" \
-              --version "Canvas-2=org.example.ponywallpaper.benchcanvas=apks/pony-chaos-canvas.apk" \
-              --version "GLES-2=org.example.ponywallpaper.benchgles=apks/pony-chaos-opengles.apk"
+          script: python benchmark-harness/tools/benchmark_versions_sequential.py --warmup-seconds 12 --measure-seconds 30 --sample-interval-seconds 2 --version "Canvas-1=org.example.ponywallpaper.benchcanvas=apks/pony-chaos-canvas.apk" --version "GLES-1=org.example.ponywallpaper.benchgles=apks/pony-chaos-opengles.apk" --version "Canvas-2=org.example.ponywallpaper.benchcanvas=apks/pony-chaos-canvas.apk" --version "GLES-2=org.example.ponywallpaper.benchgles=apks/pony-chaos-opengles.apk"
 
       - name: Validate renderer modes and crash diagnostics
         if: always()
