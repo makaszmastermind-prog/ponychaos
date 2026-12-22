@@ -378,7 +378,10 @@ class PonyWallpaperService : WallpaperService() {
                 handler.post {
                     if (surfaceReady && sceneLayout != null) {
                         rerollPonies()
-                        if (!frameLoopRunning) drawFrame()
+                        // Some vendor power managers can leave the engine's running flag
+                        // true after its queued callback has stopped being delivered.
+                        // Force a clean Handler schedule when the user unlocks the device.
+                        restartFrameLoop("user-present")
                     }
                 }
             }
@@ -740,7 +743,11 @@ class PonyWallpaperService : WallpaperService() {
             if (becameVisible && sceneLayout != null) {
                 rerollPonies()
             }
-            updateFrameLoop()
+            if (visible) {
+                restartFrameLoop("visibility-visible")
+            } else {
+                stopFrameLoop()
+            }
             Log.i(TAG, "Visibility changed: visible=$visible preview=$isPreview surface=$surfaceReady")
         }
 
@@ -767,7 +774,11 @@ class PonyWallpaperService : WallpaperService() {
                     if (!frameLoopRunning && shouldRender()) drawFrame()
                 }
             }
-            updateFrameLoop()
+            if (shouldRender()) {
+                restartFrameLoop("surface-changed")
+            } else {
+                stopFrameLoop()
+            }
             Log.i(TAG, "Surface changed: ${width}x$height visible=$wallpaperVisible preview=$isPreview")
         }
 
@@ -1020,7 +1031,12 @@ class PonyWallpaperService : WallpaperService() {
 
         override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) {
             super.onSurfaceRedrawNeeded(holder)
-            drawFrame()
+            if (shouldRender()) {
+                drawFrame()
+                restartFrameLoop("surface-redraw")
+            } else {
+                drawFrame()
+            }
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
@@ -1075,6 +1091,23 @@ class PonyWallpaperService : WallpaperService() {
             } else {
                 stopFrameLoop()
             }
+        }
+
+        /**
+         * Rebuild the frame schedule after unlock / visibility / surface recovery.
+         * This deliberately leaves drawFrame() and the Handler deadline cadence unchanged.
+         */
+        private fun restartFrameLoop(reason: String) {
+            if (!shouldRender()) {
+                stopFrameLoop()
+                return
+            }
+            handler.removeCallbacks(frameTask)
+            frameLoopRunning = false
+            nextFrameDeadlineUptimeMs = SystemClock.uptimeMillis()
+            frameLoopRunning = true
+            Log.i(TAG, "Restarting frame loop: $reason")
+            handler.post(frameTask)
         }
 
         private fun stopFrameLoop() {
