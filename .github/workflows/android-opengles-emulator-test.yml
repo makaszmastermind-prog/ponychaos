@@ -1,0 +1,184 @@
+name: Pony Chaos — OpenGL ES vs Canvas
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/miui-wallpaper-process
+    paths:
+      - ".github/workflows/android-opengles-emulator-test.yml"
+      - "app/src/main/java/org/example/ponywallpaper/OpenGlWallpaperRenderer.kt"
+      - "app/src/main/java/org/example/ponywallpaper/PonyWallpaperService.kt"
+      - "app/build.gradle.kts"
+      - "tools/build_pony_sheets.py"
+      - "tools/benchmark_wallpaper_emulator.py"
+      - "tools/benchmark_versions_sequential.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pony-chaos-opengles-ab-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compare-renderers:
+    name: Compare Canvas and OpenGL ES on Android 15 Pixel 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout benchmark harness
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: benchmark-harness
+
+      - name: Checkout stable Canvas baseline 1.0.38
+        uses: actions/checkout@v5
+        with:
+          ref: "7a88fb73869ec7f1789979c646db5812ef072835"
+          path: versions/canvas
+
+      - name: Checkout experimental OpenGL ES candidate
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: versions/opengles
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install sprite-cache dependency
+        run: python -m pip install --disable-pip-version-check Pillow
+
+      - name: Validate benchmark scripts
+        run: python -m py_compile benchmark-harness/tools/benchmark_wallpaper_emulator.py benchmark-harness/tools/benchmark_versions_sequential.py
+
+      - name: Generate pony sprite sheets
+        shell: bash
+        run: |
+          python versions/canvas/tools/build_pony_sheets.py
+          python versions/opengles/tools/build_pony_sheets.py
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.13"
+          cache-provider: basic
+
+      - name: Build Canvas and OpenGL ES APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p apks
+          for spec in "canvas:benchcanvas" "opengles:benchgles"; do
+            IFS=: read -r version suffix <<< "$spec"
+            gradle_file="versions/$version/app/build.gradle.kts"
+            python -c "from pathlib import Path; p=Path('$gradle_file'); s=p.read_text(); old='applicationId = \"org.example.ponywallpaper\"'; new='applicationId = \"org.example.ponywallpaper.$suffix\"'; assert old in s, 'applicationId anchor missing in $version'; p.write_text(s.replace(old,new,1))"
+            echo "Building $version as org.example.ponywallpaper.$suffix"
+            gradle --no-daemon -p "versions/$version" assembleDebug
+            cp "versions/$version/app/build/outputs/apk/debug/app-debug.apk" "apks/pony-chaos-$version.apk"
+            "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "apks/pony-chaos-$version.apk" | grep "package: name='org.example.ponywallpaper.$suffix'"
+          done
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Canvas → GLES → Canvas → GLES A/B/A/B
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          cores: 4
+          ram-size: 4G
+          heap-size: 512M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
+          script: |
+            python benchmark-harness/tools/benchmark_versions_sequential.py --warmup-seconds 12 --measure-seconds 30 --sample-interval-seconds 2 \
+              --version "Canvas-1=org.example.ponywallpaper.benchcanvas=apks/pony-chaos-canvas.apk" \
+              --version "GLES-1=org.example.ponywallpaper.benchgles=apks/pony-chaos-opengles.apk" \
+              --version "Canvas-2=org.example.ponywallpaper.benchcanvas=apks/pony-chaos-canvas.apk" \
+              --version "GLES-2=org.example.ponywallpaper.benchgles=apks/pony-chaos-opengles.apk"
+
+      - name: Validate renderer modes and crash diagnostics
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          root = Path("emulator-benchmark")
+          aggregate_path = root / "sequential-benchmark.json"
+          if not aggregate_path.exists():
+              print("Missing sequential benchmark result")
+              sys.exit(1)
+          aggregate = json.loads(aggregate_path.read_text(encoding="utf-8"))
+          errors = []
+          for entry in aggregate.get("results", []):
+              version = entry["version"]
+              report_path = root / version / f"run-{entry['sequence']}" / "benchmark.json"
+              if not report_path.exists():
+                  errors.append(f"{version}: benchmark.json missing")
+                  continue
+              report = json.loads(report_path.read_text(encoding="utf-8"))
+              mode = report.get("canvas_mode")
+              print(f"{version}: status={report.get('status')}, mode={mode}, "
+                    f"samples={report.get('sample_count')}, ponies={report.get('active_ponies')}")
+              if report.get("status") != "success":
+                  errors.append(f"{version}: benchmark status is {report.get('status')}")
+              if version.startswith("GLES") and mode != "OpenGL ES":
+                  errors.append(f"{version}: expected OpenGL ES, got {mode!r}")
+              if version.startswith("Canvas") and mode not in ("Программный", "Аппаратный"):
+                  errors.append(f"{version}: expected Canvas, got {mode!r}")
+              if report.get("crash_markers"):
+                  errors.append(f"{version}: crash/ANR markers found")
+              screenshot = report_path.parent / "screen.png"
+              if not screenshot.exists() or screenshot.stat().st_size == 0:
+                  errors.append(f"{version}: screenshot missing")
+          if errors:
+              print("\n".join(errors))
+              sys.exit(1)
+          print("Renderer modes, samples, screenshots and crash markers validated.")
+          PY
+
+      - name: Add GLES comparison summary
+        if: always()
+        run: |
+          if [ -f emulator-benchmark/summary.md ]; then
+            cat emulator-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Canvas/GLES diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pony-chaos-canvas-vs-opengles-${{ github.run_number }}
+          path: |
+            emulator-benchmark/
+            apks/
+          if-no-files-found: warn
+          retention-days: 14

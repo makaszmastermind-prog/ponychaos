@@ -155,20 +155,6 @@ class PonyWallpaperService : WallpaperService() {
 
     private inner class PonyEngine : Engine() {
         private val handler = Handler(Looper.getMainLooper())
-        private var openGlFailed = false
-        private val openGlRenderer = OpenGlWallpaperRenderer(
-            callbackHandler = handler,
-            onFrameMetrics = { metrics ->
-                if (!openGlFailed) {
-                    recordPerformanceSample(0f, metrics.drawMs, metrics.swapMs, "OpenGL ES")
-                }
-            },
-            onFailure = { error ->
-                openGlFailed = true
-                Log.e(TAG, "OpenGL ES renderer unavailable; switching back to software Canvas", error)
-                if (surfaceReady && shouldRender() && !frameLoopRunning) drawFrame()
-            }
-        )
         private var wallpaperVisible = false
         private var surfaceReady = false
         private var frameLoopRunning = false
@@ -852,9 +838,9 @@ class PonyWallpaperService : WallpaperService() {
         }
 
         private fun ponySortNumber(name: String): Int {
-            val digits = Regex("""(?:pony)?(\d+)\.gif""", RegexOption.IGNORE_CASE)
-                .matchEntire(name)?.groupValues?.getOrNull(1)
-            return digits?.toIntOrNull() ?: if (name.equals("pony.gif", true)) 1 else Int.MAX_VALUE
+            val digits = Regex("""pony(\d*)\.gif""", RegexOption.IGNORE_CASE)
+                .matchEntire(name)?.groupValues?.getOrNull(1).orEmpty()
+            return digits.toIntOrNull() ?: if (name.equals("pony.gif", true)) 1 else Int.MAX_VALUE
         }
 
         private fun shouldRender(): Boolean = surfaceReady && (wallpaperVisible || isPreview)
@@ -882,7 +868,6 @@ class PonyWallpaperService : WallpaperService() {
             if (becameVisible && sceneLayout != null) {
                 rerollPonies()
             }
-            openGlRenderer.setVisible(shouldRender())
             if (visible) {
                 restartFrameLoop("visibility-visible")
             } else {
@@ -901,14 +886,9 @@ class PonyWallpaperService : WallpaperService() {
             logSurfaceState("onSurfaceChanged-entry", holder)
             surfaceReady = width > 0 && height > 0
             if (surfaceReady) {
-                // The experimental branch uses EGL/OpenGL ES. Software Canvas remains
-                // the automatic fallback if EGL initialization or rendering fails.
+                // Keep software Canvas selected for the MIUI invalid-GrContext test.
                 preferHardwareCanvas = false
                 hardwareCanvasWarningLogged = false
-                if (!openGlFailed) {
-                    openGlRenderer.attachSurface(holder.surface, width, height)
-                    openGlRenderer.setVisible(shouldRender())
-                }
                 refreshFrameRateHint(holder)
                 val newLayout = calculateSceneLayout(width.toFloat(), height.toFloat())
                 if (newLayout != null) {
@@ -1177,27 +1157,12 @@ class PonyWallpaperService : WallpaperService() {
             logSurfaceState("onSurfaceDestroyed-entry", holder)
             surfaceReady = false
             stopFrameLoop()
-            openGlRenderer.detachSurface()
             super.onSurfaceDestroyed(holder)
             logSurfaceState("onSurfaceDestroyed-exit", holder)
         }
 
         override fun onDestroy() {
             stopFrameLoop()
-            openGlRenderer.close {
-                releasePanoramaCache()
-                backgroundBitmap?.let { if (!it.isRecycled) it.recycle() }
-                backgroundBitmap = null
-                ponySprites.forEach { sprite ->
-                    sprite.frameSheet?.let { if (!it.isRecycled) it.recycle() }
-                    sprite.fallbackFrameBitmap?.let { if (!it.isRecycled) it.recycle() }
-                }
-                ponySprites = emptyList()
-                ponySlots = emptyList()
-                ponySelection = emptyList()
-                ponyPhaseOffsets.clear()
-                fireworkBursts.clear()
-            }
             if (settingsSyncReceiverRegistered) {
                 try {
                     this@PonyWallpaperService.unregisterReceiver(settingsSyncReceiver)
@@ -1214,6 +1179,18 @@ class PonyWallpaperService : WallpaperService() {
                 }
                 userPresentReceiverRegistered = false
             }
+            releasePanoramaCache()
+            backgroundBitmap?.recycle()
+            backgroundBitmap = null
+            ponySprites.forEach { sprite ->
+                sprite.frameSheet?.let { if (!it.isRecycled) it.recycle() }
+                sprite.fallbackFrameBitmap?.let { if (!it.isRecycled) it.recycle() }
+            }
+            ponySprites = emptyList()
+            ponySlots = emptyList()
+            ponySelection = emptyList()
+            ponyPhaseOffsets.clear()
+            fireworkBursts.clear()
             super.onDestroy()
         }
 
@@ -1420,325 +1397,8 @@ class PonyWallpaperService : WallpaperService() {
             skyGradientBackgroundAsset = activeBackgroundAsset
         }
 
-        private fun createOpenGlFrame(
-            layout: ResponsiveSceneLayout,
-            elapsedMs: Long
-        ): OpenGlFrame {
-            val width = layout.widthPx
-            val height = layout.heightPx
-            val backgroundRects = ArrayList<OpenGlColorRect>(2)
-            val backgroundQuads = ArrayList<OpenGlTextureQuad>(4)
-            val ponyQuads = ArrayList<OpenGlTextureQuad>(ponySlots.size)
-            var skyGradient: OpenGlGradient? = null
-
-            val bitmap = backgroundBitmap
-            if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
-                if (isCustomBackground) {
-                    backgroundRects.add(
-                        OpenGlColorRect(
-                            OpenGlRect(0f, 0f, width, height),
-                            customBackgroundFillColor
-                        )
-                    )
-                    val fitMode = customBackgroundFitMode
-                    val widthScale = width / bitmap.width.toFloat()
-                    val heightScale = height / bitmap.height.toFloat()
-                    val isContain = fitMode == WallpaperPrefs.CUSTOM_BACKGROUND_FIT_CONTAIN
-                    val baseScale = if (isContain) {
-                        minOf(widthScale, heightScale)
-                    } else {
-                        max(widthScale, heightScale) * CUSTOM_BACKGROUND_PAN_OVERSCAN
-                    }
-                    val scale = baseScale * (backgroundSizePercent / 100f)
-                    val drawWidth = bitmap.width * scale
-                    val drawHeight = bitmap.height * scale
-                    val minLeft = minOf(0f, width - drawWidth)
-                    val maxLeft = max(0f, width - drawWidth)
-                    val minTop = minOf(0f, height - drawHeight)
-                    val maxTop = max(0f, height - drawHeight)
-                    val speedPxPerSecond =
-                        scrollSpeedDpPerSecond * layout.density * CUSTOM_BACKGROUND_PAN_SPEED_FACTOR
-                    val autoPanX = pingPongOffset(elapsedMs, maxLeft - minLeft, speedPxPerSecond)
-                    val autoPanY = pingPongOffset(
-                        elapsedMs,
-                        maxTop - minTop,
-                        speedPxPerSecond * 0.65f
-                    )
-                    val launcherPageShift = if (launcherOffsetEnabled) {
-                        (launcherOffsetX - 0.5f) * width * HOME_PAGE_PARALLAX_FRACTION
-                    } else {
-                        0f
-                    }
-                    val left = (minLeft + autoPanX + launcherPageShift).coerceIn(minLeft, maxLeft)
-                    val top = (minTop + autoPanY).coerceIn(minTop, maxTop)
-                    backgroundQuads.add(
-                        OpenGlTextureQuad(
-                            bitmap = bitmap,
-                            sourceLeft = 0f,
-                            sourceTop = 0f,
-                            sourceRight = bitmap.width.toFloat(),
-                            sourceBottom = bitmap.height.toFloat(),
-                            rect = OpenGlRect(left, top, left + drawWidth, top + drawHeight),
-                            nearest = false
-                        )
-                    )
-                } else {
-                    val panorama = ensurePanoramaCache(bitmap, layout)
-                    val visibleBottom = backgroundVisibleBottomPx.coerceIn(1, bitmap.height)
-                    val artTop = backgroundArtTop(bitmap)
-                    val artHeight = (visibleBottom - artTop).coerceAtLeast(1)
-                    val targetArtHeight = layout.backgroundArtHeightPx
-                    val fallbackScale = targetArtHeight / artHeight.toFloat()
-                    val tileWidth = panorama?.let { it.width / 2f } ?: bitmap.width * fallbackScale
-                    val tileHeight = panorama?.height?.toFloat() ?: targetArtHeight
-                    val top = layout.groundY - tileHeight
-                    val baseColor = bitmap.getPixel(bitmap.width / 2, 0)
-                    if (panorama == null || panorama.hasAlpha()) {
-                        backgroundRects.add(
-                            OpenGlColorRect(
-                                OpenGlRect(
-                                    0f,
-                                    top.coerceAtLeast(0f),
-                                    width,
-                                    layout.groundY
-                                ),
-                                baseColor
-                            )
-                        )
-                    }
-                    val skyTopColor = bitmap.getPixel(bitmap.width / 2, 0)
-                    val skyBottomColor = bitmap.getPixel(bitmap.width / 2, artTop)
-                    val gradientBottom = top.coerceAtLeast(1f).coerceAtMost(height)
-                    skyGradient = OpenGlGradient(
-                        OpenGlRect(0f, 0f, width, gradientBottom),
-                        skyTopColor,
-                        skyBottomColor
-                    )
-
-                    val launcherPageShift = if (launcherOffsetEnabled) {
-                        (launcherOffsetX - 0.5f) * width * HOME_PAGE_PARALLAX_FRACTION
-                    } else {
-                        0f
-                    }
-                    val scrollSpeed = scrollSpeedDpPerSecond * layout.density
-                    val rawOffset = elapsedMs / 1000f * scrollSpeed + launcherPageShift
-                    val loopWidth = if (panorama != null) {
-                        panorama.width.toFloat()
-                    } else {
-                        tileWidth * 2f
-                    }
-                    val rawLoopOffset = rawOffset % loopWidth
-                    val offset = if (rawLoopOffset < 0f) rawLoopOffset + loopWidth else rawLoopOffset
-
-                    if (panorama != null) {
-                        val pairWidth = panorama.width.toFloat()
-                        var destinationLeft = -offset
-                        while (destinationLeft < width) {
-                            backgroundQuads.add(
-                                OpenGlTextureQuad(
-                                    bitmap = panorama,
-                                    sourceLeft = 0f,
-                                    sourceTop = 0f,
-                                    sourceRight = panorama.width.toFloat(),
-                                    sourceBottom = panorama.height.toFloat(),
-                                    rect = OpenGlRect(
-                                        destinationLeft,
-                                        top,
-                                        destinationLeft + pairWidth,
-                                        layout.groundY
-                                    ),
-                                    nearest = false
-                                )
-                            )
-                            destinationLeft += pairWidth
-                        }
-                    } else {
-                        val sourceLeft = 0f
-                        val sourceTop = artTop.toFloat()
-                        val sourceRight = bitmap.width.toFloat()
-                        val sourceBottom = visibleBottom.toFloat()
-                        val verticalOverlap = max(3f * layout.density, 2f)
-                        val fallbackOverlap = SEAM_OVERLAP_DP * layout.density
-                        val firstTile = floor(-offset / tileWidth).toInt()
-                        val lastTile = kotlin.math.ceil((width - offset) / tileWidth).toInt() - 1
-                        for (tileIndex in firstTile..lastTile) {
-                            val tileLeft = tileIndex * tileWidth + offset
-                            backgroundQuads.add(
-                                OpenGlTextureQuad(
-                                    bitmap = bitmap,
-                                    sourceLeft = sourceLeft,
-                                    sourceTop = sourceTop,
-                                    sourceRight = sourceRight,
-                                    sourceBottom = sourceBottom,
-                                    rect = OpenGlRect(
-                                        tileLeft - fallbackOverlap,
-                                        top - verticalOverlap,
-                                        tileLeft + tileWidth + fallbackOverlap,
-                                        layout.groundY + verticalOverlap
-                                    ),
-                                    nearest = false,
-                                    mirrorX = tileIndex % 2 != 0
-                                )
-                            )
-                        }
-                    }
-                }
-            } else {
-                backgroundRects.add(
-                    OpenGlColorRect(
-                        OpenGlRect(0f, 0f, width, height),
-                        Color.rgb(112, 137, 190)
-                    )
-                )
-            }
-
-            val density = layout.density
-            val remainingHeight = (height - layout.groundY).coerceAtLeast(0f)
-            val launcherPageShift = if (launcherOffsetEnabled) {
-                (launcherOffsetX - 0.5f) * width * HOME_PAGE_PARALLAX_FRACTION
-            } else {
-                0f
-            }
-            val snowLayers = listOf(
-                OpenGlSnowLayer(
-                    baseOffset = remainingHeight * 0.105f,
-                    amplitude = remainingHeight * 0.050f,
-                    period = max(width * 0.92f, 180f * density),
-                    travel = elapsedMs / 1000f * scrollSpeedDpPerSecond * density * 0.13f +
-                        launcherPageShift * 0.13f,
-                    phase = 0.35f,
-                    fillColor = snowFarPaint.color,
-                    highlightColor = snowFarHighlightPaint.color
-                ),
-                OpenGlSnowLayer(
-                    baseOffset = remainingHeight * 0.405f,
-                    amplitude = remainingHeight * 0.090f,
-                    period = max(width * 0.70f, 180f * density),
-                    travel = elapsedMs / 1000f * scrollSpeedDpPerSecond * density * 0.29f +
-                        launcherPageShift * 0.29f,
-                    phase = 2.15f,
-                    fillColor = snowMiddlePaint.color,
-                    highlightColor = snowMiddleHighlightPaint.color
-                ),
-                OpenGlSnowLayer(
-                    baseOffset = remainingHeight * 0.735f,
-                    amplitude = remainingHeight * 0.105f,
-                    period = max(width * 0.52f, 180f * density),
-                    travel = elapsedMs / 1000f * scrollSpeedDpPerSecond * density * 0.47f +
-                        launcherPageShift * 0.47f,
-                    phase = 4.05f,
-                    fillColor = snowFrontPaint.color,
-                    highlightColor = snowFrontHighlightPaint.color
-                )
-            )
-
-            val animatedElapsedMs = (
-                elapsedMs.toDouble() * ponyAnimationSpeedPercent.toDouble() / 100.0
-            ).toLong()
-            for (slot in ponySlots) {
-                val sprite = slot.sprite
-                val time = ((animatedElapsedMs + slot.phaseOffsetMs) % sprite.durationMs)
-                    .toInt()
-                val frameSheet = sprite.frameSheet
-                val textureBitmap: Bitmap
-                val sourceLeft: Float
-                if (frameSheet != null) {
-                    val frameIndex = sprite.frameIndexAt(time)
-                    sourceLeft = (frameIndex * sprite.width).toFloat()
-                    textureBitmap = frameSheet
-                } else {
-                    val movie = sprite.movie ?: continue
-                    val fallbackBitmap = sprite.fallbackFrameBitmap ?: continue
-                    val fallbackCanvas = sprite.fallbackFrameCanvas ?: continue
-                    movie.setTime(time)
-                    fallbackBitmap.eraseColor(Color.TRANSPARENT)
-                    movie.draw(fallbackCanvas, 0f, 0f, nativeGifPaint)
-                    sourceLeft = 0f
-                    textureBitmap = fallbackBitmap
-                }
-                val destination = slot.destinationRect
-                ponyQuads.add(
-                    OpenGlTextureQuad(
-                        bitmap = textureBitmap,
-                        sourceLeft = sourceLeft,
-                        sourceTop = 0f,
-                        sourceRight = sourceLeft + sprite.width,
-                        sourceBottom = sprite.height.toFloat(),
-                        rect = OpenGlRect(
-                            destination.left.toFloat(),
-                            destination.top.toFloat(),
-                            destination.right.toFloat(),
-                            destination.bottom.toFloat()
-                        ),
-                        nearest = true
-                    )
-                )
-            }
-
-            val particles = buildOpenGlParticles(elapsedMs, density)
-            return OpenGlFrame(
-                width = width.roundToInt().coerceAtLeast(1),
-                height = height.roundToInt().coerceAtLeast(1),
-                backgroundRects = backgroundRects,
-                skyGradient = skyGradient,
-                backgroundQuads = backgroundQuads,
-                snowBaseRect = OpenGlRect(0f, layout.groundY, width, height),
-                snowBaseColor = snowBasePaint.color,
-                snowStepPx = max(12f * density, 1f),
-                snowLayers = snowLayers,
-                ponyQuads = ponyQuads,
-                particles = particles
-            )
-        }
-
-        private fun buildOpenGlParticles(
-            elapsedMs: Long,
-            density: Float
-        ): List<OpenGlParticle> {
-            if (fireworkBursts.isEmpty()) return emptyList()
-            val result = ArrayList<OpenGlParticle>(MAX_ACTIVE_FIREWORKS * MAX_FIREWORK_PARTICLES)
-            var burstIndex = fireworkBursts.lastIndex
-            while (burstIndex >= 0) {
-                val burst = fireworkBursts[burstIndex]
-                val ageMs = elapsedMs - burst.startedAtMs
-                if (ageMs < 0L || ageMs >= burst.lifetimeMs) {
-                    fireworkBursts.removeAt(burstIndex)
-                    burstIndex--
-                    continue
-                }
-                val progress = ageMs.toFloat() / burst.lifetimeMs.toFloat()
-                val seconds = ageMs / 1000f
-                val fade = (1f - progress) * (1f - progress)
-                val gravity = FIREWORK_GRAVITY_DP_PER_SECOND2 * density * burst.gravityScale
-                for (particle in burst.particles) {
-                    val x = burst.centerX + particle.velocityX * seconds
-                    val y = burst.centerY + particle.velocityY * seconds +
-                        0.5f * gravity * seconds * seconds
-                    result.add(
-                        OpenGlParticle(
-                            x = x,
-                            y = y,
-                            radius = particle.radiusPx * (1f - progress * 0.35f),
-                            color = particle.color,
-                            alpha = fade
-                        )
-                    )
-                }
-                burstIndex--
-            }
-            return result
-        }
-
         private fun drawFrame() {
             if (!surfaceReady) return
-            if (!openGlFailed) {
-                val layout = sceneLayout
-                if (layout != null) {
-                    val elapsedMs = SystemClock.elapsedRealtime() - animationStartTime
-                    openGlRenderer.submitFrame(createOpenGlFrame(layout, elapsedMs))
-                    return
-                }
-            }
 
             val lockStartedNs = SystemClock.elapsedRealtimeNanos()
             val canvas = try {
@@ -1797,12 +1457,7 @@ class PonyWallpaperService : WallpaperService() {
                     Log.e(TAG, "unlockCanvas failed", error)
                 } finally {
                     postMs = (SystemClock.elapsedRealtimeNanos() - postStartedNs) / 1_000_000f
-                    recordPerformanceSample(
-                        lockWaitMs,
-                        sceneDrawMs,
-                        postMs,
-                        if (canvas.isHardwareAccelerated) "Аппаратный Canvas" else "Программный Canvas"
-                    )
+                    recordPerformanceSample(lockWaitMs, sceneDrawMs, postMs, canvas.isHardwareAccelerated)
                 }
             }
         }
@@ -1811,7 +1466,7 @@ class PonyWallpaperService : WallpaperService() {
             lockWaitMs: Float,
             sceneDrawMs: Float,
             postMs: Float,
-            rendererMode: String
+            isHardwareCanvas: Boolean
         ) {
             val now = SystemClock.uptimeMillis()
             if (perfWindowStartUptimeMs == 0L) perfWindowStartUptimeMs = now
@@ -1866,7 +1521,7 @@ class PonyWallpaperService : WallpaperService() {
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_FIREWORKS_MS, averageFireworksMs)
                     .putString(
                         WallpaperPrefs.KEY_DEBUG_CANVAS_MODE,
-                        rendererMode
+                        if (isHardwareCanvas) "Аппаратный" else "Программный"
                     )
                     .putLong(WallpaperPrefs.KEY_DEBUG_DROPPED_FRAMES, perfDroppedFrameCount)
                     .putLong(WallpaperPrefs.KEY_DEBUG_STATS_UPDATED_AT, now)
@@ -1895,7 +1550,7 @@ class PonyWallpaperService : WallpaperService() {
                         .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_FIREWORKS_MS, averageFireworksMs)
                         .putExtra(
                             WallpaperPrefs.KEY_DEBUG_CANVAS_MODE,
-                            rendererMode
+                            if (isHardwareCanvas) "Аппаратный" else "Программный"
                         )
                         .putExtra(WallpaperPrefs.KEY_DEBUG_DROPPED_FRAMES, perfDroppedFrameCount)
                         .putExtra(WallpaperPrefs.KEY_DEBUG_STATS_UPDATED_AT, now)

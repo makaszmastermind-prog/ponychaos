@@ -5,7 +5,6 @@ on:
     branches:
       - feature/1.0.12-games
       - fix/miui-wallpaper-process
-      - experiment/opengles-wallpaper
     paths-ignore:
       - PROJECT_STATUS.txt
   workflow_dispatch:
