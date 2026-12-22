@@ -55,8 +55,9 @@ def main():
         close_previous_preview()
         output_dir = OUT / version.replace("/", "_") / f"run-{index}"
         output_dir.mkdir(parents=True, exist_ok=True)
+        harness_script = Path(__file__).resolve().with_name("benchmark_wallpaper_emulator.py")
         command = [
-            sys.executable, "benchmark_wallpaper_emulator.py",
+            sys.executable, str(harness_script),
             "--apk", apk,
             "--warmup-seconds", str(args.warmup_seconds),
             "--measure-seconds", str(args.measure_seconds),
