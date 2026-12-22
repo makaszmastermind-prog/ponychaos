@@ -265,6 +265,14 @@ class PonyWallpaperService : WallpaperService() {
         private var animationManifest: JSONObject? = null
         private var backgroundBitmap: Bitmap? = null
         private var backgroundVisibleBottomPx = 0
+
+        // Resample the built-in panorama once; software Canvas only blits this cache per frame.
+        private var panoramaCacheBitmap: Bitmap? = null
+        private var panoramaCacheSource: Bitmap? = null
+        private var panoramaCacheWidth = 0
+        private var panoramaCacheHeight = 0
+        private var panoramaCacheUnavailable = false
+        private val panoramaBlitPaint = Paint()
         private var ponySprites: List<PonySprite> = emptyList()
         private var ponySlots: List<PonySlot> = emptyList()
         // Retain the full current selection pool across orientation changes. A narrower
@@ -765,6 +773,7 @@ class PonyWallpaperService : WallpaperService() {
         private fun reloadBackgroundBitmap() {
             val nextBitmap = loadBackground() ?: return
             val previousBitmap = backgroundBitmap
+            releasePanoramaCache()
             backgroundBitmap = nextBitmap
             backgroundVisibleBottomPx = if (isCustomBackground) nextBitmap.height else findVisibleBottom(nextBitmap)
             if (previousBitmap != null && previousBitmap !== nextBitmap && !previousBitmap.isRecycled) {
@@ -1158,6 +1167,7 @@ class PonyWallpaperService : WallpaperService() {
                 }
                 userPresentReceiverRegistered = false
             }
+            releasePanoramaCache()
             backgroundBitmap?.recycle()
             backgroundBitmap = null
             ponySprites.forEach { sprite ->
@@ -1571,20 +1581,19 @@ class PonyWallpaperService : WallpaperService() {
                     density = layout.density
                 )
             } else if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+                // Prepare the cropped/scaled panorama once, then use 1:1 bitmap blits.
+                val panorama = ensurePanoramaCache(bitmap, layout)
                 val visibleBottom = backgroundVisibleBottomPx.coerceIn(1, bitmap.height)
-                // The original Tabun banner crops its large upper sky field.
-                // Other selected backgrounds are treated as complete illustrations.
                 val artTop = backgroundArtTop(bitmap)
                 val artHeight = (visibleBottom - artTop).coerceAtLeast(1)
                 val sourceRect = Rect(0, artTop, bitmap.width, visibleBottom)
 
                 val targetArtHeight = layout.backgroundArtHeightPx
-                val scale = targetArtHeight / artHeight.toFloat()
-                val tileWidth = bitmap.width * scale
-                val top = groundY - targetArtHeight
-                // Extend the filtered bitmap slightly over its edge to avoid a hairline gap
-                // after a surface resize or orientation change.
-                val verticalOverlap = max(3f * layout.density, 2f)
+                val fallbackScale = targetArtHeight / artHeight.toFloat()
+                val tileWidth = panorama?.width?.toFloat() ?: bitmap.width * fallbackScale
+                val tileHeight = panorama?.height?.toFloat() ?: targetArtHeight
+                val top = groundY - tileHeight
+                val verticalOverlap = if (panorama == null) max(3f * layout.density, 2f) else 0f
 
                 val skyColorAtTop = bitmap.getPixel(bitmap.width / 2, 0)
                 canvas.drawColor(skyColorAtTop)
@@ -1594,27 +1603,29 @@ class PonyWallpaperService : WallpaperService() {
 
                 val loopWidth = tileWidth * 2f
                 val scrollSpeed = scrollSpeedDpPerSecond * layout.density
-                // Positive offset moves the panorama to the RIGHT. Tile indices
-                // are calculated from the shifted origin so the full surface stays covered.
                 val rawOffset = (elapsedMs / 1000f) * scrollSpeed + launcherPageShift
                 val offset = ((rawOffset % loopWidth) + loopWidth) % loopWidth
                 val firstTile = floor((-offset) / tileWidth).toInt() - 1
                 val lastTile = floor((width - offset) / tileWidth).toInt() + 1
-                val overlap = SEAM_OVERLAP_DP * resources.displayMetrics.density
+                val overlap = if (panorama == null) SEAM_OVERLAP_DP * resources.displayMetrics.density else 0f
 
                 for (tileIndex in firstTile..lastTile) {
                     val tileLeft = tileIndex * tileWidth + offset
-                    val destination = RectF(
-                        tileLeft - overlap,
-                        top - verticalOverlap,
-                        tileLeft + tileWidth + overlap,
-                        groundY + verticalOverlap
-                    )
                     val saveCount = canvas.save()
                     if (tileIndex % 2 != 0) {
                         canvas.scale(-1f, 1f, tileLeft + tileWidth / 2f, 0f)
                     }
-                    canvas.drawBitmap(bitmap, sourceRect, destination, backgroundPaint)
+                    if (panorama != null) {
+                        canvas.drawBitmap(panorama, tileLeft, top, panoramaBlitPaint)
+                    } else {
+                        val destination = RectF(
+                            tileLeft - overlap,
+                            top - verticalOverlap,
+                            tileLeft + tileWidth + overlap,
+                            groundY + verticalOverlap
+                        )
+                        canvas.drawBitmap(bitmap, sourceRect, destination, backgroundPaint)
+                    }
                     canvas.restoreToCount(saveCount)
                 }
             } else {
@@ -1679,6 +1690,72 @@ class PonyWallpaperService : WallpaperService() {
                 (SystemClock.elapsedRealtimeNanos() - fireworksStartedNs) / 1_000_000f
         }
 
+        private fun ensurePanoramaCache(
+            bitmap: Bitmap,
+            layout: ResponsiveSceneLayout
+        ): Bitmap? {
+            val visibleBottom = backgroundVisibleBottomPx.coerceIn(1, bitmap.height)
+            val artTop = backgroundArtTop(bitmap)
+            val artHeight = (visibleBottom - artTop).coerceAtLeast(1)
+            val targetHeight = layout.backgroundArtHeightPx.roundToInt().coerceAtLeast(1)
+            val targetWidth = (bitmap.width * (targetHeight / artHeight.toFloat()))
+                .roundToInt()
+                .coerceAtLeast(1)
+
+            if (panoramaCacheSource === bitmap &&
+                panoramaCacheWidth == targetWidth &&
+                panoramaCacheHeight == targetHeight
+            ) {
+                return if (panoramaCacheUnavailable) null else panoramaCacheBitmap
+            }
+
+            releasePanoramaCache()
+            panoramaCacheSource = bitmap
+            panoramaCacheWidth = targetWidth
+            panoramaCacheHeight = targetHeight
+
+            val pixelCount = targetWidth.toLong() * targetHeight.toLong()
+            if (pixelCount > MAX_PANORAMA_CACHE_PIXELS) {
+                panoramaCacheUnavailable = true
+                Log.w(TAG, "Panorama cache skipped: ${targetWidth}x${targetHeight} exceeds pixel limit")
+                return null
+            }
+
+            val startedNs = SystemClock.elapsedRealtimeNanos()
+            return try {
+                val prepared = Bitmap.createBitmap(
+                    targetWidth,
+                    targetHeight,
+                    Bitmap.Config.ARGB_8888
+                ).apply { density = Bitmap.DENSITY_NONE }
+                Canvas(prepared).drawBitmap(
+                    bitmap,
+                    Rect(0, artTop, bitmap.width, visibleBottom),
+                    Rect(0, 0, targetWidth, targetHeight),
+                    backgroundPaint
+                )
+                panoramaCacheBitmap = prepared
+                Log.i(
+                    TAG,
+                    "Panorama cache ready: ${targetWidth}x${targetHeight}, " +
+                        "prepared in ${(SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000f} ms"
+                )
+                prepared
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Panorama cache creation failed; using direct rendering", error)
+                panoramaCacheUnavailable = true
+                null
+            }
+        }
+
+        private fun releasePanoramaCache() {
+            panoramaCacheBitmap?.let { if (!it.isRecycled) it.recycle() }
+            panoramaCacheBitmap = null
+            panoramaCacheSource = null
+            panoramaCacheWidth = 0
+            panoramaCacheHeight = 0
+            panoramaCacheUnavailable = false
+        }
         private fun averageCornerColor(bitmap: Bitmap): Int {
             val topLeft = bitmap.getPixel(0, 0)
             val topRight = bitmap.getPixel(bitmap.width - 1, 0)
@@ -1865,6 +1942,7 @@ class PonyWallpaperService : WallpaperService() {
     private companion object {
         private const val TAG = "PonyChaos"
         private const val MAX_CUSTOM_BACKGROUND_EDGE = 3072
+        private const val MAX_PANORAMA_CACHE_PIXELS = 8_000_000L
         private const val FRAME_INTERVAL_MS = 16L
         private const val DEFAULT_BACKGROUND_ART_TOP_FRACTION = 270f / 512f
 
