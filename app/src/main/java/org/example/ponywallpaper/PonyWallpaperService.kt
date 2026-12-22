@@ -286,9 +286,15 @@ class PonyWallpaperService : WallpaperService() {
         private var ponySelection: List<PonySprite> = emptyList()
         private val ponyPhaseOffsets = mutableMapOf<String, Long>()
         private var skyGradient: LinearGradient? = null
+        private var skyGradientBitmap: Bitmap? = null
+        private var skyGradientBitmapWidth = 0
+        private var skyGradientBitmapHeight = 0
+        private var skyGradientSurfaceWidth = 0f
         private var skyGradientHeight = 0f
         private var skyGradientEndY = 0f
         private var skyGradientBackgroundAsset: String? = null
+        private val skyGradientBitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        private val skyGradientBitmapDestination = RectF()
 
         private var lastRerollTimeMs = 0L
         private var userPresentReceiverRegistered = false
@@ -1177,6 +1183,7 @@ class PonyWallpaperService : WallpaperService() {
                 userPresentReceiverRegistered = false
             }
             releasePanoramaCache()
+            releaseSkyGradientBitmap()
             backgroundBitmap?.recycle()
             backgroundBitmap = null
             ponySprites.forEach { sprite ->
@@ -1363,8 +1370,9 @@ class PonyWallpaperService : WallpaperService() {
 
         private fun ensureSkyGradient(layout: ResponsiveSceneLayout) {
             val gradientEndY = (layout.groundY - layout.backgroundArtHeightPx).coerceAtLeast(1f)
-            if (layout.heightPx <= 0f) return
+            if (layout.heightPx <= 0f || layout.widthPx <= 0f) return
             if (layout.heightPx == skyGradientHeight &&
+                layout.widthPx == skyGradientSurfaceWidth &&
                 gradientEndY == skyGradientEndY &&
                 skyGradientBackgroundAsset == activeBackgroundAsset &&
                 skyGradient != null
@@ -1372,15 +1380,18 @@ class PonyWallpaperService : WallpaperService() {
             val bitmap = backgroundBitmap ?: return
             if (isCustomBackground) {
                 skyGradient = null
+                releaseSkyGradientBitmap()
                 skyGradientHeight = layout.heightPx
+                skyGradientSurfaceWidth = layout.widthPx
                 skyGradientEndY = 0f
                 skyGradientBackgroundAsset = activeBackgroundAsset
                 return
             }
+
             val skyArtTop = backgroundArtTop(bitmap)
             val topColor = bitmap.getPixel(bitmap.width / 2, 0)
             val lowerSkyColor = bitmap.getPixel(bitmap.width / 2, skyArtTop)
-            skyGradient = LinearGradient(
+            val gradient = LinearGradient(
                 0f,
                 0f,
                 0f,
@@ -1389,9 +1400,67 @@ class PonyWallpaperService : WallpaperService() {
                 lowerSkyColor,
                 Shader.TileMode.CLAMP
             )
+            skyGradient = gradient
+            releaseSkyGradientBitmap()
+
+            val cacheWidth = layout.widthPx.roundToInt().coerceAtLeast(1)
+            val cacheHeight = kotlin.math.ceil(gradientEndY.toDouble()).toInt().coerceAtLeast(1)
+            val cachePixels = cacheWidth.toLong() * cacheHeight.toLong()
+            if (cachePixels <= 4_000_000L) {
+                try {
+                    // Rasterize the static vertical gradient once. Software Canvas can
+                    // then copy an opaque bitmap instead of evaluating a shader every frame.
+                    val prepared = Bitmap.createBitmap(
+                        cacheWidth,
+                        cacheHeight,
+                        Bitmap.Config.ARGB_8888
+                    ).apply { density = Bitmap.DENSITY_NONE }
+                    val cachePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = gradient
+                    }
+                    Canvas(prepared).drawRect(
+                        0f,
+                        0f,
+                        cacheWidth.toFloat(),
+                        cacheHeight.toFloat(),
+                        cachePaint
+                    )
+                    if (Color.alpha(topColor) == 255 && Color.alpha(lowerSkyColor) == 255) {
+                        prepared.setHasAlpha(false)
+                    }
+                    skyGradientBitmap = prepared
+                    skyGradientBitmapWidth = cacheWidth
+                    skyGradientBitmapHeight = cacheHeight
+                    Log.i(
+                        TAG,
+                        "Sky gradient bitmap ready: ${cacheWidth}x${cacheHeight}, " +
+                            "opaque=${!prepared.hasAlpha()}"
+                    )
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "Sky gradient bitmap creation failed; using shader", error)
+                    releaseSkyGradientBitmap()
+                } catch (error: OutOfMemoryError) {
+                    Log.w(TAG, "Not enough memory for sky gradient bitmap; using shader", error)
+                    releaseSkyGradientBitmap()
+                }
+            } else {
+                Log.w(
+                    TAG,
+                    "Sky gradient bitmap skipped: ${cacheWidth}x${cacheHeight} exceeds pixel limit"
+                )
+            }
+
             skyGradientHeight = layout.heightPx
+            skyGradientSurfaceWidth = layout.widthPx
             skyGradientEndY = gradientEndY
             skyGradientBackgroundAsset = activeBackgroundAsset
+        }
+
+        private fun releaseSkyGradientBitmap() {
+            skyGradientBitmap?.let { if (!it.isRecycled) it.recycle() }
+            skyGradientBitmap = null
+            skyGradientBitmapWidth = 0
+            skyGradientBitmapHeight = 0
         }
 
         private fun drawFrame() {
@@ -1638,9 +1707,20 @@ class PonyWallpaperService : WallpaperService() {
                     panoramaBasePaint.color = skyColorAtTop
                     canvas.drawRect(0f, top.coerceAtLeast(0f), width, groundY, panoramaBasePaint)
                 }
-                skyPaint.shader = skyGradient
-                canvas.drawRect(0f, 0f, width, top.coerceAtLeast(0f), skyPaint)
-                skyPaint.shader = null
+                val cachedSkyGradient = skyGradientBitmap
+                if (cachedSkyGradient != null && !cachedSkyGradient.isRecycled) {
+                    skyGradientBitmapDestination.set(0f, 0f, width, top.coerceAtLeast(0f))
+                    canvas.drawBitmap(
+                        cachedSkyGradient,
+                        null,
+                        skyGradientBitmapDestination,
+                        skyGradientBitmapPaint
+                    )
+                } else {
+                    skyPaint.shader = skyGradient
+                    canvas.drawRect(0f, 0f, width, top.coerceAtLeast(0f), skyPaint)
+                    skyPaint.shader = null
+                }
                 lastSkyDrawMs =
                     (SystemClock.elapsedRealtimeNanos() - skyStartedNs) / 1_000_000f
 
