@@ -255,10 +255,16 @@ class PonyWallpaperService : WallpaperService() {
         private var perfDroppedFrameCount = 0L
         // Track the software-rendered layers separately to pinpoint the MIUI performance hotspot.
         private var perfBackgroundDrawTotalMs = 0f
+        private var perfSkyDrawTotalMs = 0f
+        private var perfPanoramaDrawTotalMs = 0f
+        private var perfBackgroundSetupTotalMs = 0f
         private var perfSnowDrawTotalMs = 0f
         private var perfPonyDrawTotalMs = 0f
         private var perfFireworksDrawTotalMs = 0f
         private var lastBackgroundDrawMs = 0f
+        private var lastSkyDrawMs = 0f
+        private var lastPanoramaDrawMs = 0f
+        private var lastBackgroundSetupMs = 0f
         private var lastSnowDrawMs = 0f
         private var lastPonyDrawMs = 0f
         private var lastFireworksDrawMs = 0f
@@ -1465,6 +1471,9 @@ class PonyWallpaperService : WallpaperService() {
             perfPostTotalMs += postMs
             perfRenderTimeTotalMs += lockWaitMs + sceneDrawMs + postMs
             perfBackgroundDrawTotalMs += lastBackgroundDrawMs
+            perfSkyDrawTotalMs += lastSkyDrawMs
+            perfPanoramaDrawTotalMs += lastPanoramaDrawMs
+            perfBackgroundSetupTotalMs += lastBackgroundSetupMs
             perfSnowDrawTotalMs += lastSnowDrawMs
             perfPonyDrawTotalMs += lastPonyDrawMs
             perfFireworksDrawTotalMs += lastFireworksDrawMs
@@ -1477,6 +1486,9 @@ class PonyWallpaperService : WallpaperService() {
                 val averageSceneMs = perfSceneDrawTotalMs / perfFrameCount.toFloat()
                 val averagePostMs = perfPostTotalMs / perfFrameCount.toFloat()
                 val averageBackgroundMs = perfBackgroundDrawTotalMs / perfFrameCount.toFloat()
+                val averageSkyMs = perfSkyDrawTotalMs / perfFrameCount.toFloat()
+                val averagePanoramaMs = perfPanoramaDrawTotalMs / perfFrameCount.toFloat()
+                val averageBackgroundSetupMs = perfBackgroundSetupTotalMs / perfFrameCount.toFloat()
                 val averageSnowMs = perfSnowDrawTotalMs / perfFrameCount.toFloat()
                 val averagePoniesMs = perfPonyDrawTotalMs / perfFrameCount.toFloat()
                 val averageFireworksMs = perfFireworksDrawTotalMs / perfFrameCount.toFloat()
@@ -1484,6 +1496,7 @@ class PonyWallpaperService : WallpaperService() {
                 Log.i(
                     TAG,
                     "DIAG scene-parts avg ms: background=$averageBackgroundMs " +
+                        "sky=$averageSkyMs panorama=$averagePanoramaMs setup=$averageBackgroundSetupMs " +
                         "snow=$averageSnowMs ponies=$averagePoniesMs effects=$averageFireworksMs"
                 )
 
@@ -1494,6 +1507,9 @@ class PonyWallpaperService : WallpaperService() {
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS, averageSceneMs)
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, averagePostMs)
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_MS, averageBackgroundMs)
+                    .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_SKY_MS, averageSkyMs)
+                    .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_PANORAMA_MS, averagePanoramaMs)
+                    .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_SETUP_MS, averageBackgroundSetupMs)
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_SNOW_MS, averageSnowMs)
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_PONIES_MS, averagePoniesMs)
                     .putFloat(WallpaperPrefs.KEY_DEBUG_AVG_FIREWORKS_MS, averageFireworksMs)
@@ -1520,6 +1536,9 @@ class PonyWallpaperService : WallpaperService() {
                         .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS, averageSceneMs)
                         .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, averagePostMs)
                         .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_MS, averageBackgroundMs)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_SKY_MS, averageSkyMs)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_PANORAMA_MS, averagePanoramaMs)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_SETUP_MS, averageBackgroundSetupMs)
                         .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_SNOW_MS, averageSnowMs)
                         .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_PONIES_MS, averagePoniesMs)
                         .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_FIREWORKS_MS, averageFireworksMs)
@@ -1541,6 +1560,9 @@ class PonyWallpaperService : WallpaperService() {
                 perfFrameCount = 0
                 perfRenderTimeTotalMs = 0f
                 perfBackgroundDrawTotalMs = 0f
+                perfSkyDrawTotalMs = 0f
+                perfPanoramaDrawTotalMs = 0f
+                perfBackgroundSetupTotalMs = 0f
                 perfSnowDrawTotalMs = 0f
                 perfPonyDrawTotalMs = 0f
                 perfFireworksDrawTotalMs = 0f
@@ -1557,6 +1579,9 @@ class PonyWallpaperService : WallpaperService() {
             if (width <= 0f || height <= 0f) return
 
             lastBackgroundDrawMs = 0f
+            lastSkyDrawMs = 0f
+            lastPanoramaDrawMs = 0f
+            lastBackgroundSetupMs = 0f
             lastSnowDrawMs = 0f
             lastPonyDrawMs = 0f
             lastFireworksDrawMs = 0f
@@ -1595,11 +1620,14 @@ class PonyWallpaperService : WallpaperService() {
                 val top = groundY - tileHeight
                 val verticalOverlap = if (panorama == null) max(3f * layout.density, 2f) else 0f
 
+                val skyStartedNs = SystemClock.elapsedRealtimeNanos()
                 val skyColorAtTop = bitmap.getPixel(bitmap.width / 2, 0)
                 canvas.drawColor(skyColorAtTop)
                 skyPaint.shader = skyGradient
                 canvas.drawRect(0f, 0f, width, top.coerceAtLeast(0f), skyPaint)
                 skyPaint.shader = null
+                lastSkyDrawMs =
+                    (SystemClock.elapsedRealtimeNanos() - skyStartedNs) / 1_000_000f
 
                 val loopWidth = tileWidth * 2f
                 val scrollSpeed = scrollSpeedDpPerSecond * layout.density
@@ -1609,6 +1637,7 @@ class PonyWallpaperService : WallpaperService() {
                 val lastTile = floor((width - offset) / tileWidth).toInt() + 1
                 val overlap = if (panorama == null) SEAM_OVERLAP_DP * resources.displayMetrics.density else 0f
 
+                val panoramaStartedNs = SystemClock.elapsedRealtimeNanos()
                 for (tileIndex in firstTile..lastTile) {
                     val tileLeft = tileIndex * tileWidth + offset
                     val saveCount = canvas.save()
@@ -1628,12 +1657,16 @@ class PonyWallpaperService : WallpaperService() {
                     }
                     canvas.restoreToCount(saveCount)
                 }
+                lastPanoramaDrawMs =
+                    (SystemClock.elapsedRealtimeNanos() - panoramaStartedNs) / 1_000_000f
             } else {
                 canvas.drawColor(Color.rgb(112, 137, 190))
             }
 
             lastBackgroundDrawMs =
                 (SystemClock.elapsedRealtimeNanos() - backgroundStartedNs) / 1_000_000f
+            lastBackgroundSetupMs =
+                (lastBackgroundDrawMs - lastSkyDrawMs - lastPanoramaDrawMs).coerceAtLeast(0f)
             val snowStartedNs = SystemClock.elapsedRealtimeNanos()
 
             // Fill the otherwise empty lower part of the screen with a snow field

@@ -68,6 +68,9 @@ internal object WallpaperPrefs {
     const val KEY_DEBUG_AVG_SCENE_MS = "debug_avg_scene_ms"
     const val KEY_DEBUG_AVG_POST_MS = "debug_avg_post_ms"
     const val KEY_DEBUG_AVG_BACKGROUND_MS = "debug_avg_background_ms"
+    const val KEY_DEBUG_AVG_SKY_MS = "debug_avg_sky_ms"
+    const val KEY_DEBUG_AVG_PANORAMA_MS = "debug_avg_panorama_ms"
+    const val KEY_DEBUG_AVG_BACKGROUND_SETUP_MS = "debug_avg_background_setup_ms"
     const val KEY_DEBUG_AVG_SNOW_MS = "debug_avg_snow_ms"
     const val KEY_DEBUG_AVG_PONIES_MS = "debug_avg_ponies_ms"
     const val KEY_DEBUG_AVG_FIREWORKS_MS = "debug_avg_fireworks_ms"
@@ -1182,6 +1185,12 @@ class MainActivity : Activity() {
             ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, -1f)
         val backgroundMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_MS)
             ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_MS, -1f)
+        val skyMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SKY_MS)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SKY_MS, -1f)
+        val panoramaMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_PANORAMA_MS)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_PANORAMA_MS, -1f)
+        val backgroundSetupMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_SETUP_MS)
+            ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_BACKGROUND_SETUP_MS, -1f)
         val snowMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SNOW_MS)
             ?: runtimeStatsPreferences.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_SNOW_MS, -1f)
         val poniesMs = liveStats?.getFloat(WallpaperPrefs.KEY_DEBUG_AVG_PONIES_MS)
@@ -1207,6 +1216,9 @@ class MainActivity : Activity() {
             "Состав сцены — фон / снег / пони / эффекты: " +
             "${formatOptionalMs(backgroundMs)} / ${formatOptionalMs(snowMs)} / " +
             "${formatOptionalMs(poniesMs)} / ${formatOptionalMs(fireworksMs)}\n" +
+            "Фон — небо / панорама / расчёты: " +
+            "${formatOptionalMs(skyMs)} / ${formatOptionalMs(panoramaMs)} / " +
+            "${formatOptionalMs(backgroundSetupMs)}\n" +
             "Пропущенные интервалы: $dropped\n" +
             "Обновлено $ageSeconds с назад"
     }
