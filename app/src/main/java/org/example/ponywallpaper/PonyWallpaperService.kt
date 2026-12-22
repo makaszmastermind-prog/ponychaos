@@ -18,6 +18,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -213,9 +214,11 @@ class PonyWallpaperService : WallpaperService() {
         private var perfPostTotalMs = 0f
         private var perfDroppedFrameCount = 0L
         private var animationManifest: JSONObject? = null
+        private var suppressSettingsListenerUpdates = false
 
         private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-            when (key) {
+            if (!suppressSettingsListenerUpdates) {
+                when (key) {
                 WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND -> {
                     scrollSpeedDpPerSecond = prefs.getFloat(
                         WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
@@ -267,8 +270,9 @@ class PonyWallpaperService : WallpaperService() {
                     refreshSceneLayoutAndDraw()
                 }
 
-                WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE -> {
-                    drawIfLoopIsIdle()
+                    WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE -> {
+                        drawIfLoopIsIdle()
+                    }
                 }
             }
         }
@@ -387,6 +391,16 @@ class PonyWallpaperService : WallpaperService() {
             }
         }
 
+        private var settingsSyncReceiverRegistered = false
+        private val settingsSyncReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != WallpaperPrefs.ACTION_SETTINGS_CHANGED) return
+                val extras = intent.extras ?: return
+                val snapshot = Bundle(extras)
+                handler.post { applySettingsSnapshot(snapshot) }
+            }
+        }
+
         // Use the proven Handler-based absolute-deadline scheduler from 0.3.1.
         // This avoids relying on display frame callbacks for wallpaper surfaces.
         private val frameTask = object : Runnable {
@@ -428,6 +442,26 @@ class PonyWallpaperService : WallpaperService() {
             settingsPreferences.registerOnSharedPreferenceChangeListener(settingsListener)
             loadAssets()
             registerUserPresentReceiver()
+            registerSettingsSyncReceiver()
+        }
+
+        private fun registerSettingsSyncReceiver() {
+            try {
+                val filter = IntentFilter(WallpaperPrefs.ACTION_SETTINGS_CHANGED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    this@PonyWallpaperService.registerReceiver(
+                        settingsSyncReceiver,
+                        filter,
+                        Context.RECEIVER_NOT_EXPORTED
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    this@PonyWallpaperService.registerReceiver(settingsSyncReceiver, filter)
+                }
+                settingsSyncReceiverRegistered = true
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Could not register settings sync receiver", error)
+            }
         }
 
         private fun registerUserPresentReceiver() {
@@ -448,6 +482,126 @@ class PonyWallpaperService : WallpaperService() {
                 // Visibility callbacks still provide a second way to reroll.
                 Log.w(TAG, "Could not register unlock receiver", error)
             }
+        }
+
+        private fun applySettingsSnapshot(snapshot: Bundle) {
+            val customBackgroundFile = snapshot
+                .getString(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE)
+                .orEmpty()
+                .takeIf { it.matches(Regex("user_background_[0-9]+\\.(png|jpg)")) }
+
+            val editor = settingsPreferences.edit()
+                .putFloat(
+                    WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
+                    snapshot.getFloat(
+                        WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
+                        WallpaperPrefs.DEFAULT_SCROLL_SPEED_DP_PER_SECOND
+                    )
+                )
+                .putFloat(
+                    WallpaperPrefs.KEY_PONY_SIZE_PERCENT,
+                    snapshot.getFloat(WallpaperPrefs.KEY_PONY_SIZE_PERCENT, WallpaperPrefs.DEFAULT_PONY_SIZE_PERCENT)
+                )
+                .putFloat(
+                    WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
+                    snapshot.getFloat(
+                        WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
+                        WallpaperPrefs.DEFAULT_PONY_ANIMATION_SPEED_PERCENT
+                    )
+                )
+                .putString(
+                    WallpaperPrefs.KEY_BACKGROUND_ASSET,
+                    snapshot.getString(WallpaperPrefs.KEY_BACKGROUND_ASSET)
+                        ?: WallpaperPrefs.DEFAULT_BACKGROUND_ASSET
+                )
+                .putString(
+                    WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE,
+                    snapshot.getString(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FIT_MODE)
+                        ?: WallpaperPrefs.DEFAULT_CUSTOM_BACKGROUND_FIT_MODE
+                )
+                .putFloat(
+                    WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
+                    snapshot.getFloat(
+                        WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
+                        WallpaperPrefs.DEFAULT_BACKGROUND_SIZE_PERCENT
+                    )
+                )
+                .putBoolean(
+                    WallpaperPrefs.KEY_FIREWORKS_ENABLED,
+                    snapshot.getBoolean(
+                        WallpaperPrefs.KEY_FIREWORKS_ENABLED,
+                        WallpaperPrefs.DEFAULT_FIREWORKS_ENABLED
+                    )
+                )
+                .putString(
+                    WallpaperPrefs.KEY_FIREWORK_STYLE,
+                    snapshot.getString(WallpaperPrefs.KEY_FIREWORK_STYLE)
+                        ?: WallpaperPrefs.DEFAULT_FIREWORK_STYLE
+                )
+                .putFloat(
+                    WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT,
+                    snapshot.getFloat(
+                        WallpaperPrefs.KEY_FIREWORK_SIZE_PERCENT,
+                        WallpaperPrefs.DEFAULT_FIREWORK_SIZE_PERCENT
+                    )
+                )
+                .putFloat(
+                    WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT,
+                    snapshot.getFloat(
+                        WallpaperPrefs.KEY_FIREWORK_INTENSITY_PERCENT,
+                        WallpaperPrefs.DEFAULT_FIREWORK_INTENSITY_PERCENT
+                    )
+                )
+
+            if (customBackgroundFile == null) {
+                editor.remove(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE)
+            } else {
+                editor.putString(WallpaperPrefs.KEY_CUSTOM_BACKGROUND_FILE, customBackgroundFile)
+            }
+
+            suppressSettingsListenerUpdates = true
+            val saved = try {
+                editor.commit()
+            } finally {
+                suppressSettingsListenerUpdates = false
+            }
+            if (!saved) {
+                Log.e(TAG, "Could not persist settings snapshot from the main process")
+                return
+            }
+
+            scrollSpeedDpPerSecond = settingsPreferences.getFloat(
+                WallpaperPrefs.KEY_SCROLL_SPEED_DP_PER_SECOND,
+                WallpaperPrefs.DEFAULT_SCROLL_SPEED_DP_PER_SECOND
+            ).coerceIn(
+                WallpaperPrefs.MIN_SCROLL_SPEED_DP_PER_SECOND,
+                WallpaperPrefs.MAX_SCROLL_SPEED_DP_PER_SECOND
+            )
+            ponySizePercent = settingsPreferences.getFloat(
+                WallpaperPrefs.KEY_PONY_SIZE_PERCENT,
+                WallpaperPrefs.DEFAULT_PONY_SIZE_PERCENT
+            ).coerceIn(
+                WallpaperPrefs.MIN_PONY_SIZE_PERCENT,
+                WallpaperPrefs.MAX_PONY_SIZE_PERCENT
+            )
+            ponyAnimationSpeedPercent = settingsPreferences.getFloat(
+                WallpaperPrefs.KEY_PONY_ANIMATION_SPEED_PERCENT,
+                WallpaperPrefs.DEFAULT_PONY_ANIMATION_SPEED_PERCENT
+            ).coerceIn(
+                WallpaperPrefs.MIN_PONY_ANIMATION_SPEED_PERCENT,
+                WallpaperPrefs.MAX_PONY_ANIMATION_SPEED_PERCENT
+            )
+            backgroundSizePercent = settingsPreferences.getFloat(
+                WallpaperPrefs.KEY_BACKGROUND_SIZE_PERCENT,
+                WallpaperPrefs.DEFAULT_BACKGROUND_SIZE_PERCENT
+            ).coerceIn(
+                WallpaperPrefs.MIN_BACKGROUND_SIZE_PERCENT,
+                WallpaperPrefs.MAX_BACKGROUND_SIZE_PERCENT
+            )
+
+            reloadBackgroundBitmap()
+            refreshSceneLayoutAndDraw()
+            Log.i(TAG, "Applied settings snapshot from the main process")
         }
 
         private fun loadAssets() {
@@ -1047,6 +1201,14 @@ class PonyWallpaperService : WallpaperService() {
 
         override fun onDestroy() {
             stopFrameLoop()
+            if (settingsSyncReceiverRegistered) {
+                try {
+                    this@PonyWallpaperService.unregisterReceiver(settingsSyncReceiver)
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "Could not unregister settings sync receiver", error)
+                }
+                settingsSyncReceiverRegistered = false
+            }
             if (userPresentReceiverRegistered) {
                 try {
                     this@PonyWallpaperService.unregisterReceiver(userPresentReceiver)
@@ -1380,6 +1542,28 @@ class PonyWallpaperService : WallpaperService() {
                     )
                     .putFloat(WallpaperPrefs.KEY_DEBUG_REFRESH_RATE_HZ, targetRefreshRateHz)
                     .apply()
+
+                this@PonyWallpaperService.sendBroadcast(
+                    Intent(WallpaperPrefs.ACTION_PERFORMANCE_STATS_CHANGED)
+                        .setPackage(this@PonyWallpaperService.packageName)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_FPS, fps)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_RENDER_MS, averageRenderMs)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_LOCK_MS, averageLockMs)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_SCENE_MS, averageSceneMs)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_AVG_POST_MS, averagePostMs)
+                        .putExtra(
+                            WallpaperPrefs.KEY_DEBUG_CANVAS_MODE,
+                            if (isHardwareCanvas) "Аппаратный" else "Программный"
+                        )
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_DROPPED_FRAMES, perfDroppedFrameCount)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_STATS_UPDATED_AT, now)
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_ACTIVE_PONIES, ponySlots.size)
+                        .putExtra(
+                            WallpaperPrefs.KEY_DEBUG_MODE,
+                            if (isPreview) "Предпросмотр" else "Рабочий стол"
+                        )
+                        .putExtra(WallpaperPrefs.KEY_DEBUG_REFRESH_RATE_HZ, targetRefreshRateHz)
+                )
 
                 perfWindowStartUptimeMs = now
                 perfFrameCount = 0
