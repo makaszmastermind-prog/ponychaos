@@ -264,16 +264,34 @@ class PortauActivity : CardGameBaseActivity() {
         handRow.removeAllViews()
         model.playerHand.forEachIndexed { index, card ->
             val chosen = selectedCardIndex == index
-            handRow.addView(playingCard(
+            val playable = model.canPlayPlayerCard(index)
+            val cardView = playingCard(
                 card.displayName(),
-                if (chosen) CardGamePalette.accent else Color.WHITE,
-                if (chosen) Color.WHITE else card.foregroundColor(),
+                when {
+                    chosen -> CardGamePalette.accent
+                    playable -> CardGamePalette.player
+                    else -> Color.WHITE
+                },
+                when {
+                    chosen -> Color.WHITE
+                    playable -> Color.rgb(35, 112, 75)
+                    else -> card.foregroundColor()
+                },
                 66, 94, 15f
             ) {
                 selectedCardIndex = if (selectedCardIndex == index) null else index
-                model.status = if (selectedCardIndex == null) "Твой ход." else "Выбрана ${card.displayName()}. Выбери подходящий слот."
+                model.status = if (selectedCardIndex == null) "Твой ход." else {
+                    val hint = if (model.canPlayPlayerCard(index)) "Можно сыграть — выбери слот." else "Пока нет подходящего слота."
+                    "Выбрана ${card.displayName()}. $hint"
+                }
                 render()
-            })
+            }
+            if (playable && !chosen) {
+                cardView.background = rounded(CardGamePalette.player, dp(8).toFloat()).apply {
+                    setStroke(dp(2), Color.rgb(52, 145, 94))
+                }
+            }
+            handRow.addView(cardView)
         }
         renderControlsOnly()
     }
@@ -369,6 +387,11 @@ private class PortauModel {
     }
 
     fun hasPlayerMove(): Boolean = legalMoves(playerHand).isNotEmpty()
+
+    fun canPlayPlayerCard(index: Int): Boolean {
+        if (!playerTurn || finished || playerHand.getOrNull(index) == null) return false
+        return legalMoves(playerHand).any { it.first == index }
+    }
 
     fun canTradePlayerCard(index: Int): Boolean {
         val card = playerHand.getOrNull(index) ?: return false
