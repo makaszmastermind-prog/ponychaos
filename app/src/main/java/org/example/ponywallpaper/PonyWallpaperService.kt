@@ -1547,7 +1547,10 @@ class PonyWallpaperService : WallpaperService() {
 
                     if (panorama != null) {
                         val pairWidth = panorama.width.toFloat()
-                        var destinationLeft = -offset
+                        // Match Canvas: as the offset grows, the panorama source at the
+                        // left edge moves backwards through the mirrored pair. Start with
+                        // the preceding copy so the viewport remains covered without a seam.
+                        var destinationLeft = if (offset > 0f) offset - pairWidth else 0f
                         while (destinationLeft < width) {
                             backgroundQuads.add(
                                 OpenGlTextureQuad(
