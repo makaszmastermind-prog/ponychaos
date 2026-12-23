@@ -9,6 +9,7 @@ on:
       - experimental/opengles-1.0.42
       - stable/opengles-1.0.44
       - stable/opengles-1.0.45
+      - stable/opengles-1.0.46
     paths-ignore:
       - PROJECT_STATUS.txt
   workflow_dispatch:

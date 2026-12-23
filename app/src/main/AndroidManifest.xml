@@ -48,6 +48,7 @@
             android:name=".BulletHellActivity"
             android:exported="false"
             android:label="Pony Star Defender — Pony Chaos"
+            android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
 
         <activity

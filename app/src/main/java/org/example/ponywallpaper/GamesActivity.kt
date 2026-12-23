@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
@@ -292,39 +293,51 @@ class GamesActivity : Activity() {
             dp(350)
         ))
 
-        page.addView(makeText("Правила партии", 14f, ink).apply {
-            gravity = Gravity.CENTER
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, dp(10), 0, dp(2))
-        }, matchWrap())
-        val mandatoryCapture = CheckBox(this).apply {
-            text = "Обязательное взятие"
-            isChecked = true
-            setTextColor(ink)
-        }
-        val menCaptureBackward = CheckBox(this).apply {
-            text = "Простая шашка может бить назад"
-            isChecked = true
-            setTextColor(ink)
-        }
-        val flyingKings = CheckBox(this).apply {
-            text = "Дальнобойная дамка"
-            isChecked = true
-            setTextColor(ink)
-        }
-        page.addView(mandatoryCapture, matchWrap())
-        page.addView(menCaptureBackward, matchWrap())
-        page.addView(flyingKings, matchWrap())
-        val applyRules = {
-            board.setRules(
-                mandatoryCapture.isChecked,
-                menCaptureBackward.isChecked,
-                flyingKings.isChecked
-            )
-        }
-        mandatoryCapture.setOnCheckedChangeListener { _, _ -> applyRules() }
-        menCaptureBackward.setOnCheckedChangeListener { _, _ -> applyRules() }
-        flyingKings.setOnCheckedChangeListener { _, _ -> applyRules() }
+        var requireCapture = true
+        var allowBackwardCapture = true
+        var useFlyingKings = true
+        page.addView(actionButton("Правила") {
+            val panel = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(8), dp(18), dp(4))
+            }
+            val mandatoryCapture = CheckBox(this).apply {
+                text = "Обязательное взятие"
+                isChecked = requireCapture
+                setTextColor(ink)
+            }
+            val menCaptureBackward = CheckBox(this).apply {
+                text = "Простая шашка может бить назад"
+                isChecked = allowBackwardCapture
+                setTextColor(ink)
+            }
+            val flyingKings = CheckBox(this).apply {
+                text = "Дальнобойная дамка"
+                isChecked = useFlyingKings
+                setTextColor(ink)
+            }
+            panel.addView(mandatoryCapture, matchWrap())
+            panel.addView(menCaptureBackward, matchWrap())
+            panel.addView(flyingKings, matchWrap())
+            panel.addView(makeText(
+                "Шашки ходят вперёд. Настройки определяют, обязательно ли брать фигуру, может ли простая шашка бить назад и насколько далеко ходит дамка. Если после взятия есть продолжение, серия завершается после последнего взятия.",
+                13f, muted
+            ).apply {
+                setPadding(0, dp(8), 0, dp(4))
+            }, matchWrap())
+
+            AlertDialog.Builder(this)
+                .setTitle("Правила и настройки")
+                .setView(panel)
+                .setPositiveButton("Применить") { _, _ ->
+                    requireCapture = mandatoryCapture.isChecked
+                    allowBackwardCapture = menCaptureBackward.isChecked
+                    useFlyingKings = flyingKings.isChecked
+                    board.setRules(requireCapture, allowBackwardCapture, useFlyingKings)
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+        }, matchWrap().apply { topMargin = dp(8) })
 
         page.addView(actionButton("Новая партия") { board.newGame() }, matchWrap().apply {
             topMargin = dp(12)

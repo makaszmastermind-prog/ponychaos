@@ -1,7 +1,9 @@
 package org.example.ponywallpaper
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -37,6 +39,7 @@ class BulletHellActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -63,7 +66,20 @@ class BulletHellActivity : Activity() {
             setTextColor(Color.rgb(225, 238, 255))
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        header.addView(View(this), LinearLayout.LayoutParams(dp(76), dp(44)))
+        val rulesButton = TextView(this).apply {
+            text = "Правила"
+            textSize = 13f
+            setTextColor(Color.rgb(164, 211, 255))
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                AlertDialog.Builder(this@BulletHellActivity)
+                    .setTitle("Правила — Pony Star Defender")
+                    .setMessage("Веди пальцем по игровому полю, чтобы двигать кораблик. Он стреляет автоматически. Собирай звёзды и уклоняйся от магических зарядов. Когда шкала импульса заполнится, нажми кнопку «Импульс». Кнопка «Пауза» останавливает игру, а «Заново» начинает новую попытку.")
+                    .setPositiveButton("Понятно", null)
+                    .show()
+            }
+        }
+        header.addView(rulesButton, LinearLayout.LayoutParams(dp(76), dp(44)))
         root.addView(header, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
 
         status = TextView(this).apply {
@@ -119,14 +135,6 @@ class BulletHellActivity : Activity() {
             leftMargin = dp(4)
         })
         root.addView(actions, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        root.addView(TextView(this).apply {
-            text = "Веди пальцем по экрану, чтобы двигать кораблик. Он стреляет автоматически. Собирай ✦ и уклоняйся от магических зарядов."
-            textSize = 11f
-            setTextColor(Color.rgb(179, 198, 226))
-            gravity = Gravity.CENTER
-            setPadding(dp(4), dp(6), dp(4), dp(2))
-        }, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-
         setContentView(root)
         game.post { game.newGame() }
     }

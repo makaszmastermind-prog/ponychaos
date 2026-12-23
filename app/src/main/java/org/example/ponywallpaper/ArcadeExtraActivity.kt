@@ -1,7 +1,9 @@
 package org.example.ponywallpaper
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Movie
@@ -17,6 +19,8 @@ import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.cos
 import kotlin.random.Random
 
 /** Three self-contained offline arcade games. The wallpaper renderer is not used here. */
@@ -31,20 +35,24 @@ class ArcadeExtraActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val game = intent.getStringExtra(EXTRA_GAME) ?: GAME_FLAPPY
-        val (title, hint, view) = when (game) {
+        if (game == GAME_TOWER || game == GAME_JUMP) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+
+        val (title, rules, view) = when (game) {
             GAME_TOWER -> Triple(
                 "Башня с крана",
-                "Нажми на экран, чтобы отпустить качающийся этаж. Старайся попасть точно.",
+                "У тебя 30 секунд и 3 ошибки. Этаж на кране качается как маятник — нажми на игровое поле, чтобы отпустить его. Если центр блока близок к центру последнего этажа, он установится целиком и даст больше времени (до 3 секунд за точное попадание). За сильный промах блок падает и считается ошибкой. Все этажи сохраняют одинаковый размер. Время можно накопить до 60 секунд.",
                 TowerStackView(this)
             )
             GAME_JUMP -> Triple(
                 "Pony Jump",
-                "Удерживай левую или правую часть экрана, чтобы двигаться. Пони прыгает автоматически.",
+                "Пони прыгает автоматически. Удерживай левую часть экрана, чтобы двигаться влево, а правую — чтобы двигаться вправо. Приземляйся на платформы и не падай вниз.",
                 PonyJumpView(this)
             )
             else -> Triple(
                 "Flappy Pegasus",
-                "Касайся экрана, чтобы махать крыльями и пролетать между трубами.",
+                "Касайся экрана, чтобы пегас махал крыльями. Пролетай между препятствиями и не касайся труб или земли.",
                 FlappyPegasusView(this)
             )
         }
@@ -67,24 +75,30 @@ class ArcadeExtraActivity : Activity() {
         }
         val heading = TextView(this).apply {
             text = title
-            textSize = 21f
+            textSize = 20f
             setTextColor(Color.rgb(28, 54, 68))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
-        header.addView(back, LinearLayout.LayoutParams(dp(82), dp(48)))
+        val rulesButton = TextView(this).apply {
+            text = "Правила"
+            textSize = 13f
+            setTextColor(Color.rgb(24, 112, 132))
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(10), dp(4), dp(10))
+            setOnClickListener {
+                AlertDialog.Builder(this@ArcadeExtraActivity)
+                    .setTitle("Правила — " + title)
+                    .setMessage(rules)
+                    .setPositiveButton("Понятно", null)
+                    .show()
+            }
+        }
+        header.addView(back, LinearLayout.LayoutParams(dp(78), dp(48)))
         header.addView(heading, LinearLayout.LayoutParams(0, dp(48), 1f))
-        header.addView(View(this), LinearLayout.LayoutParams(dp(82), dp(48)))
+        header.addView(rulesButton, LinearLayout.LayoutParams(dp(78), dp(48)))
         root.addView(header, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         root.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        val footer = TextView(this).apply {
-            text = hint
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(65, 87, 100))
-            setPadding(dp(8), dp(6), dp(8), dp(5))
-        }
-        root.addView(footer, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         setContentView(root)
     }
 
@@ -313,23 +327,56 @@ private class FlappyPegasusView(context: Context) : ArcadeView(context) {
 }
 
 private class TowerStackView(context: Context) : ArcadeView(context) {
+    private data class FallingBlock(
+        var centerX: Float,
+        var centerY: Float,
+        var velocityX: Float,
+        var velocityY: Float,
+        var angle: Float,
+        var angularVelocity: Float
+    )
+
     private val layers = mutableListOf<RectF>()
-    private var movingX = 0f
-    private var movingDirection = 1f
-    private var currentWidth = 0f
+    private val fallingBlocks = mutableListOf<FallingBlock>()
+    private val floorColors = intArrayOf(
+        Color.rgb(103, 166, 198), Color.rgb(115, 177, 166), Color.rgb(205, 151, 105),
+        Color.rgb(167, 133, 190), Color.rgb(194, 118, 125), Color.rgb(113, 148, 194)
+    )
+
+    private var blockWidth = 0f
     private var blockHeight = 0f
-    private var currentY = 0f
+    private var craneX = 0f
+    private var cranePhase = -1.2f
+    private var pendulumAngle = 0.28f
+    private var pendulumVelocity = 0.2f
+    private var movingCenterX = 0f
+    private var movingCenterY = 0f
+    private var cameraOffset = 0f
     private var lastFrame = 0L
     private var score = 0
-    private var cameraOffset = 0f
+    private var mistakes = 0
+    private var timeLeft = 30f
+    private var lastBonus = 0f
     private var initialized = false
     private var gameOver = false
+    private var gameOverTitle = "Башня остановилась"
+
+    private val maxMistakes = 3
+    private val maxTime = 60f
 
     private fun resetGame() {
         layers.clear()
+        fallingBlocks.clear()
         score = 0
+        mistakes = 0
+        timeLeft = 30f
+        lastBonus = 0f
         cameraOffset = 0f
+        cranePhase = -1.2f
+        pendulumAngle = 0.28f
+        pendulumVelocity = 0.2f
         gameOver = false
+        gameOverTitle = "Башня остановилась"
         initialized = false
         lastFrame = SystemClock.uptimeMillis()
         invalidate()
@@ -337,96 +384,334 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
 
     private fun initialize() {
         if (initialized || width <= 0 || height <= 0) return
-        val baseWidth = width * 0.60f
-        blockHeight = d(26f)
-        val baseTop = height - d(64f)
-        layers.add(RectF((width - baseWidth) / 2f, baseTop, (width + baseWidth) / 2f, baseTop + blockHeight))
-        currentWidth = baseWidth
-        movingX = -currentWidth
-        currentY = baseTop - blockHeight
+        blockWidth = min(width * 0.43f, d(154f))
+        blockHeight = blockWidth * 0.60f
+        val center = width * 0.5f
+        val baseTop = height - d(116f) - blockHeight
+        layers.add(RectF(center - blockWidth / 2f, baseTop, center + blockWidth / 2f, baseTop + blockHeight))
+        craneX = center
+        movingCenterX = center
+        movingCenterY = baseTop - blockHeight / 2f
+        lastFrame = SystemClock.uptimeMillis()
         initialized = true
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        drawCityBackground(canvas, width.toFloat(), height.toFloat())
         initialize()
-        val w = width.toFloat()
-        val h = height.toFloat()
-        drawBackground(canvas, Color.rgb(27, 38, 63), Color.rgb(105, 89, 128))
-        paint.color = Color.argb(35, 255, 255, 255)
-        for (i in 0..7) canvas.drawCircle(w * ((i * 37 % 100) / 100f), h * ((i * 19 % 85) / 100f), d(2f), paint)
         if (!initialized) return
 
-        cameraOffset = max(0f, h * 0.40f - layers.last().top)
-        val colors = intArrayOf(
-            Color.rgb(87, 191, 181), Color.rgb(244, 179, 110), Color.rgb(231, 126, 128),
-            Color.rgb(132, 167, 224), Color.rgb(183, 143, 207), Color.rgb(126, 196, 143)
-        )
+        updateSimulation()
+        drawCrane(canvas)
         layers.forEachIndexed { index, rect ->
-            val visible = RectF(rect.left, rect.top + cameraOffset, rect.right, rect.bottom + cameraOffset)
-            if (visible.bottom >= 0f && visible.top <= h) {
-                paint.color = colors[index % colors.size]
-                canvas.drawRoundRect(visible, d(4f), d(4f), paint)
-                paint.color = Color.argb(65, 255, 255, 255)
-                canvas.drawRect(visible.left + d(4f), visible.top + d(4f), visible.right - d(4f), visible.top + d(7f), paint)
+            val top = rect.top + cameraOffset
+            val bottom = rect.bottom + cameraOffset
+            if (bottom >= -d(8f) && top <= height + d(8f)) {
+                drawBuildingBlock(canvas, rect.centerX(), (top + bottom) * 0.5f, blockWidth, blockHeight, index, 0f)
             }
         }
 
-        if (!gameOver) {
-            val top = currentY + cameraOffset
-            paint.color = Color.rgb(213, 219, 228)
-            paint.strokeWidth = d(3f)
-            canvas.drawLine(movingX + currentWidth / 2f, 0f, movingX + currentWidth / 2f, top - d(8f), paint)
-            paint.color = Color.rgb(248, 185, 90)
-            canvas.drawRoundRect(RectF(movingX, top, movingX + currentWidth, top + blockHeight), d(5f), d(5f), paint)
+        fallingBlocks.forEachIndexed { index, block ->
+            drawBuildingBlock(canvas, block.centerX, block.centerY, blockWidth, blockHeight, score + index + 1, block.angle)
         }
 
-        drawCenteredText(canvas, "Этажей: $score", w / 2f, d(38f), 24f, Color.WHITE)
-        if (gameOver) {
-            paint.color = Color.argb(175, 17, 25, 42)
-            canvas.drawRoundRect(RectF(w * 0.12f, h * 0.36f, w * 0.88f, h * 0.64f), d(18f), d(18f), paint)
-            drawCenteredText(canvas, "Башня обрушилась", w / 2f, h * 0.47f, 23f, Color.WHITE)
-            drawCenteredText(canvas, "Этажей: $score · коснись для повтора", w / 2f, h * 0.55f, 13f, Color.WHITE)
-        } else {
-            updateSwing()
-            postInvalidateOnAnimation()
+        if (!gameOver) {
+            val pivotY = d(116f)
+            paint.color = Color.rgb(54, 66, 82)
+            paint.strokeWidth = d(3f)
+            canvas.drawLine(craneX, pivotY, movingCenterX, movingCenterY - blockHeight * 0.48f, paint)
+            paint.color = Color.rgb(242, 188, 102)
+            canvas.drawCircle(craneX, pivotY, d(5f), paint)
+            drawBuildingBlock(canvas, movingCenterX, movingCenterY, blockWidth, blockHeight, score + 1, pendulumAngle * 0.22f)
+        }
+
+        drawHud(canvas)
+        if (gameOver) drawGameOver(canvas)
+
+        if (!gameOver || fallingBlocks.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
+    private fun drawCityBackground(canvas: Canvas, w: Float, h: Float) {
+        drawBackground(canvas, Color.rgb(28, 43, 79), Color.rgb(91, 87, 130))
+
+        paint.color = Color.argb(34, 255, 227, 177)
+        canvas.drawCircle(w * 0.78f, h * 0.20f, d(42f), paint)
+        paint.color = Color.argb(22, 255, 240, 212)
+        canvas.drawCircle(w * 0.78f, h * 0.20f, d(58f), paint)
+
+        val skylineBase = h * 0.88f
+        val heights = floatArrayOf(0.31f, 0.49f, 0.27f, 0.42f, 0.55f, 0.34f, 0.46f, 0.29f, 0.52f, 0.36f)
+        for (i in 0 until heights.size) {
+            val left = i * (w / 9.2f) - d(8f)
+            val buildingW = w / 9.2f + d(12f)
+            val buildingH = h * heights[i]
+            val top = skylineBase - buildingH
+            paint.color = when (i % 4) {
+                0 -> Color.rgb(40, 54, 91)
+                1 -> Color.rgb(48, 61, 100)
+                2 -> Color.rgb(53, 65, 103)
+                else -> Color.rgb(44, 58, 95)
+            }
+            canvas.drawRect(left, top, left + buildingW, skylineBase, paint)
+
+            paint.color = Color.argb(80, 18, 30, 58)
+            canvas.drawRect(left, top, left + d(5f), skylineBase, paint)
+            val windowW = max(d(4f), buildingW * 0.12f)
+            val windowH = d(8f)
+            val gapX = max(d(5f), buildingW * 0.12f)
+            val gapY = d(13f)
+            var row = 0
+            var wy = top + d(15f)
+            while (wy + windowH < skylineBase - d(8f) && row < 12) {
+                var col = 0
+                var wx = left + d(9f)
+                while (wx + windowW < left + buildingW - d(4f)) {
+                    val lit = (i * 3 + row * 5 + col * 7) % 4 != 0
+                    paint.color = if (lit) Color.argb(170, 247, 211, 140) else Color.argb(65, 163, 190, 218)
+                    canvas.drawRect(wx, wy, wx + windowW, wy + windowH, paint)
+                    wx += windowW + gapX
+                    col++
+                }
+                wy += windowH + gapY
+                row++
+            }
+        }
+
+        paint.color = Color.rgb(31, 39, 67)
+        canvas.drawRect(0f, skylineBase, w, h, paint)
+        paint.color = Color.argb(110, 184, 197, 217)
+        paint.strokeWidth = d(2f)
+        canvas.drawLine(0f, skylineBase, w, skylineBase, paint)
+        paint.color = Color.argb(30, 255, 255, 255)
+        for (i in 0..7) {
+            val x = w * ((i * 29 % 100) / 100f)
+            val y = h * (0.10f + ((i * 17 % 30) / 100f))
+            canvas.drawCircle(x, y, d(1.6f), paint)
         }
     }
 
-    private fun updateSwing() {
+    private fun drawCrane(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val boomY = d(108f)
+
+        paint.color = Color.rgb(54, 67, 87)
+        paint.strokeWidth = d(6f)
+        paint.strokeCap = Paint.Cap.SQUARE
+        canvas.drawLine(d(18f), boomY, w - d(16f), boomY, paint)
+        canvas.drawLine(d(28f), boomY, d(28f), h * 0.86f, paint)
+        paint.strokeWidth = d(4f)
+        canvas.drawLine(d(28f), boomY, d(96f), d(56f), paint)
+        canvas.drawLine(d(96f), d(56f), d(162f), boomY, paint)
+        canvas.drawLine(d(28f), h * 0.44f, d(96f), boomY, paint)
+        canvas.drawLine(d(96f), boomY, d(28f), h * 0.72f, paint)
+        canvas.drawLine(w - d(18f), boomY, w - d(18f), boomY + d(24f), paint)
+
+        paint.color = Color.rgb(237, 177, 83)
+        canvas.drawRect(craneX - d(13f), boomY - d(10f), craneX + d(13f), boomY + d(5f), paint)
+        paint.color = Color.rgb(39, 48, 68)
+        canvas.drawCircle(craneX - d(7f), boomY + d(6f), d(4f), paint)
+        canvas.drawCircle(craneX + d(7f), boomY + d(6f), d(4f), paint)
+    }
+
+    private fun drawBuildingBlock(
+        canvas: Canvas,
+        centerX: Float,
+        centerY: Float,
+        blockW: Float,
+        blockH: Float,
+        index: Int,
+        angle: Float
+    ) {
+        canvas.save()
+        canvas.rotate(angle * 57.29578f, centerX, centerY)
+
+        val rect = RectF(
+            centerX - blockW / 2f,
+            centerY - blockH / 2f,
+            centerX + blockW / 2f,
+            centerY + blockH / 2f
+        )
+        paint.style = Paint.Style.FILL
+        paint.shader = null
+        paint.color = floorColors[index % floorColors.size]
+        canvas.drawRect(rect, paint)
+
+        paint.color = Color.argb(90, 255, 255, 255)
+        canvas.drawRect(rect.left, rect.top, rect.right, rect.top + d(5f), paint)
+        paint.color = Color.argb(95, 22, 34, 57)
+        canvas.drawRect(rect.left, rect.bottom - d(6f), rect.right, rect.bottom, paint)
+
+        val insetX = blockW * 0.10f
+        val gapX = blockW * 0.045f
+        val windowW = (blockW - insetX * 2f - gapX * 2f) / 3f
+        val windowH = blockH * 0.25f
+        val gapY = blockH * 0.10f
+        val firstY = centerY - blockH * 0.29f
+        for (row in 0..1) {
+            for (col in 0..2) {
+                val left = rect.left + insetX + col * (windowW + gapX)
+                val top = firstY + row * (windowH + gapY)
+                val window = RectF(left, top, left + windowW, top + windowH)
+                paint.color = Color.rgb(34, 50, 78)
+                canvas.drawRect(window, paint)
+                val glassInset = max(d(2f), windowW * 0.08f)
+                val inner = RectF(
+                    window.left + glassInset,
+                    window.top + glassInset,
+                    window.right - glassInset,
+                    window.bottom - glassInset
+                )
+                paint.color = if ((index + row + col) % 4 == 0) {
+                    Color.rgb(250, 210, 135)
+                } else {
+                    Color.rgb(171, 220, 237)
+                }
+                canvas.drawRect(inner, paint)
+                paint.color = Color.argb(80, 255, 255, 255)
+                canvas.drawRect(inner.left, inner.top, inner.right, inner.top + d(2f), paint)
+            }
+        }
+
+        paint.color = Color.argb(175, 27, 38, 63)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = d(2f)
+        canvas.drawRect(rect, paint)
+        paint.style = Paint.Style.FILL
+        canvas.restore()
+    }
+
+    private fun updateSimulation() {
         val now = SystemClock.uptimeMillis()
-        val dt = ((now - lastFrame).coerceAtLeast(1L) / 1000f).coerceAtMost(0.04f)
+        val dt = ((now - lastFrame).coerceAtLeast(1L) / 1000f).coerceAtMost(0.035f)
         lastFrame = now
-        val speed = d(260f + score * 3f)
-        movingX += movingDirection * speed * dt
-        val minX = d(4f)
-        val maxX = width - currentWidth - d(4f)
-        if (movingX <= minX) { movingX = minX; movingDirection = 1f }
-        if (movingX >= maxX) { movingX = maxX; movingDirection = -1f }
+
+        if (!gameOver) {
+            timeLeft -= dt
+            if (timeLeft <= 0f) {
+                timeLeft = 0f
+                gameOver = true
+                gameOverTitle = "Время вышло"
+            } else {
+                val frequency = 0.78f + min(score.toFloat(), 35f) * 0.006f
+                val amplitude = width * 0.25f
+                cranePhase += frequency * dt
+                craneX = width * 0.5f + sin(cranePhase) * amplitude
+                val craneAcceleration = -amplitude * frequency * frequency * sin(cranePhase)
+
+                val desiredTowerTop = height * 0.59f
+                cameraOffset = max(0f, desiredTowerTop - layers.last().top)
+                val pivotY = d(116f)
+                val targetCenterY = layers.last().top + cameraOffset - blockHeight * 0.5f - d(2f)
+                val ropeLength = max(d(76f), targetCenterY - pivotY)
+                val gravity = d(760f)
+                val angularAcceleration =
+                    -(gravity / ropeLength) * sin(pendulumAngle) -
+                    (craneAcceleration / ropeLength) * cos(pendulumAngle) -
+                    0.78f * pendulumVelocity
+                pendulumVelocity = (pendulumVelocity + angularAcceleration * dt).coerceIn(-2.7f, 2.7f)
+                pendulumAngle = (pendulumAngle + pendulumVelocity * dt).coerceIn(-0.58f, 0.58f)
+
+                val half = blockWidth * 0.5f
+                movingCenterX = (craneX + sin(pendulumAngle) * ropeLength)
+                    .coerceIn(half + d(8f), width - half - d(8f))
+                movingCenterY = pivotY + cos(pendulumAngle) * ropeLength
+            }
+        }
+
+        val iterator = fallingBlocks.iterator()
+        while (iterator.hasNext()) {
+            val block = iterator.next()
+            block.velocityY += d(1050f) * dt
+            block.centerX += block.velocityX * dt
+            block.centerY += block.velocityY * dt
+            block.angle += block.angularVelocity * dt
+            block.angularVelocity *= 0.995f
+            if (block.centerY - blockHeight * 0.5f > height + d(20f)) iterator.remove()
+        }
     }
 
     private fun dropBlock() {
         if (!initialized) initialize()
         if (!initialized) return
-        if (gameOver) { resetGame(); return }
-        val previous = layers.last()
-        val left = max(previous.left, movingX)
-        val right = min(previous.right, movingX + currentWidth)
-        val overlap = right - left
-        if (overlap < d(11f)) {
-            gameOver = true
-            invalidate()
+        if (gameOver) {
+            resetGame()
             return
         }
-        val top = previous.top - blockHeight
-        layers.add(RectF(left, top, right, top + blockHeight))
-        currentWidth = overlap
-        movingX = left
-        currentY = top - blockHeight
-        score++
-        movingDirection = if (Random.nextBoolean()) 1f else -1f
+
+        val previous = layers.last()
+        val offset = abs(movingCenterX - previous.centerX())
+        val allowedOffset = blockWidth * 0.34f
+        if (offset > allowedOffset) {
+            fallingBlocks.add(
+                FallingBlock(
+                    movingCenterX,
+                    movingCenterY,
+                    sin(pendulumAngle) * d(125f),
+                    d(35f),
+                    pendulumAngle * 0.35f,
+                    -pendulumVelocity * 0.8f
+                )
+            )
+            mistakes++
+            lastBonus = 0f
+            if (mistakes >= maxMistakes) {
+                gameOver = true
+                gameOverTitle = "Лимит ошибок исчерпан"
+            } else {
+                pendulumAngle = if (movingCenterX < previous.centerX()) -0.24f else 0.24f
+                pendulumVelocity = if (movingCenterX < previous.centerX()) 0.9f else -0.9f
+            }
+        } else {
+            val accuracy = (1f - offset / allowedOffset).coerceIn(0f, 1f)
+            val bonus = 0.5f + accuracy * 2.5f
+            val top = previous.top - blockHeight
+            layers.add(RectF(previous.left, top, previous.right, top + blockHeight))
+            score++
+            lastBonus = bonus
+            timeLeft = min(maxTime, timeLeft + bonus)
+            pendulumAngle = if (Random.nextBoolean()) -0.22f else 0.22f
+            pendulumVelocity = if (Random.nextBoolean()) 0.95f else -0.95f
+        }
+
         lastFrame = SystemClock.uptimeMillis()
         invalidate()
+    }
+
+    private fun drawHud(canvas: Canvas) {
+        val w = width.toFloat()
+        paint.color = Color.argb(150, 17, 26, 49)
+        canvas.drawRoundRect(RectF(d(12f), d(9f), w - d(12f), d(94f)), d(15f), d(15f), paint)
+
+        drawCenteredText(canvas, "Этажей: " + score, w * 0.5f, d(32f), 21f, Color.WHITE)
+        drawCenteredText(canvas, "Время: " + timeLeft.toInt() + "с", w * 0.26f, d(58f), 14f, Color.WHITE)
+        drawCenteredText(canvas, "Ошибки: " + mistakes + "/" + maxMistakes, w * 0.74f, d(58f), 14f, Color.WHITE)
+
+        val bar = RectF(d(25f), d(70f), w - d(25f), d(76f))
+        paint.color = Color.argb(100, 255, 255, 255)
+        canvas.drawRoundRect(bar, d(3f), d(3f), paint)
+        val progress = (timeLeft / maxTime).coerceIn(0f, 1f)
+        paint.color = if (timeLeft <= 10f) Color.rgb(241, 113, 106) else Color.rgb(114, 221, 175)
+        canvas.drawRoundRect(RectF(bar.left, bar.top, bar.left + bar.width() * progress, bar.bottom), d(3f), d(3f), paint)
+
+        val bonusTenths = (lastBonus * 10f).toInt()
+        val bonusText = if (lastBonus > 0f) {
+            "Точность: +" + (bonusTenths / 10) + "," + (bonusTenths % 10) + "с"
+        } else {
+            "Целься в центр этажа"
+        }
+        drawCenteredText(canvas, bonusText, w * 0.5f, d(91f), 11f, Color.rgb(236, 226, 190))
+    }
+
+    private fun drawGameOver(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        paint.color = Color.argb(205, 15, 23, 43)
+        canvas.drawRoundRect(RectF(w * 0.10f, h * 0.39f, w * 0.90f, h * 0.62f), d(18f), d(18f), paint)
+        drawCenteredText(canvas, gameOverTitle, w * 0.5f, h * 0.47f, 21f, Color.WHITE)
+        drawCenteredText(canvas, "Построено этажей: " + score, w * 0.5f, h * 0.52f, 14f, Color.rgb(226, 235, 248))
+        drawCenteredText(canvas, "Коснись, чтобы начать заново", w * 0.5f, h * 0.57f, 12f, Color.rgb(226, 235, 248))
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
