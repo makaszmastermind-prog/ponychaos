@@ -1,0 +1,135 @@
+name: Pony Chaos dual-renderer APKs
+
+on:
+  push:
+    branches:
+      - stable/hardware-canvas-1.0.40
+    paths:
+      - .github/workflows/build-dual-renderers.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-both-renderers:
+    name: Build and verify Hardware Canvas + OpenGL ES APKs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Hardware Canvas source
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository }}
+          ref: stable/hardware-canvas-1.0.40
+          path: hardware-canvas
+          fetch-depth: 1
+
+      - name: Checkout OpenGL ES source
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository }}
+          ref: experimental/opengles-1.0.43
+          path: opengles
+          fetch-depth: 1
+
+      - name: Validate renderers, assets, games and settings
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          grep -F 'private var preferHardwareCanvas = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O' hardware-canvas/app/src/main/java/org/example/ponywallpaper/PonyWallpaperService.kt
+          grep -F 'surfaceHolder.lockHardwareCanvas()' hardware-canvas/app/src/main/java/org/example/ponywallpaper/PonyWallpaperService.kt
+          grep -F 'EGL ready: ' opengles/app/src/main/java/org/example/ponywallpaper/OpenGlWallpaperRenderer.kt
+          grep -F 'GLES20.glDrawArrays' opengles/app/src/main/java/org/example/ponywallpaper/OpenGlWallpaperRenderer.kt
+
+          for dir in hardware-canvas opengles; do
+            test "$(find "$dir/app/src/main/assets/ponies" -maxdepth 1 -type f -iname '*.gif' | wc -l)" -eq 165
+            test "$(find "$dir/app/src/main/assets/ponies_cache" -maxdepth 1 -type f -iname '*.png' | wc -l)" -eq 165
+          done
+
+          diff -qr hardware-canvas/app/src/main/assets opengles/app/src/main/assets
+          cmp hardware-canvas/app/src/main/AndroidManifest.xml opengles/app/src/main/AndroidManifest.xml
+          diff -qr hardware-canvas/app/src/main/res opengles/app/src/main/res
+
+          for file in MainActivity.kt GamesActivity.kt NewGamesActivity.kt CardGamesActivity.kt BulletHellActivity.kt ArcadeExtraActivity.kt; do
+            cmp "hardware-canvas/app/src/main/java/org/example/ponywallpaper/$file" "opengles/app/src/main/java/org/example/ponywallpaper/$file"
+          done
+
+          grep -F 'versionCode = 60' hardware-canvas/app/build.gradle.kts
+          grep -F 'versionName = "1.0.40-HardwareCanvas"' hardware-canvas/app/build.gradle.kts
+          grep -F 'versionCode = 60' opengles/app/build.gradle.kts
+          grep -F 'versionName = "1.0.43-OpenGLES"' opengles/app/build.gradle.kts
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.13"
+          cache-provider: basic
+
+      - name: Create one shared debug signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -noprompt -v \
+            -keystore "$HOME/.android/debug.keystore" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+
+      - name: Build Hardware Canvas APK
+        working-directory: hardware-canvas
+        run: gradle --no-daemon clean assembleDebug
+
+      - name: Build OpenGL ES APK
+        working-directory: opengles
+        run: gradle --no-daemon clean assembleDebug
+
+      - name: Name APKs and verify signatures, package and versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          HW_APK="out/Pony-Chaos-Hardware-Canvas-v1.0.40.apk"
+          GL_APK="out/Pony-Chaos-OpenGLES-v1.0.43.apk"
+          cp hardware-canvas/app/build/outputs/apk/debug/app-debug.apk "$HW_APK"
+          cp opengles/app/build/outputs/apk/debug/app-debug.apk "$GL_APK"
+
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          "$APKSIGNER" verify --verbose --print-certs "$HW_APK" | tee out/hardware-canvas-signature.txt
+          "$APKSIGNER" verify --verbose --print-certs "$GL_APK" | tee out/opengles-signature.txt
+
+          HW_CERT="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' out/hardware-canvas-signature.txt | head -n 1)"
+          GL_CERT="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' out/opengles-signature.txt | head -n 1)"
+          test -n "$HW_CERT"
+          test "$HW_CERT" = "$GL_CERT"
+
+          "$AAPT" dump badging "$HW_APK" | grep -F "package: name='org.example.ponywallpaper' versionCode='60' versionName='1.0.40-HardwareCanvas'"
+          "$AAPT" dump badging "$GL_APK" | grep -F "package: name='org.example.ponywallpaper' versionCode='60' versionName='1.0.43-OpenGLES'"
+
+          sha256sum "$HW_APK" "$GL_APK" > out/SHA256SUMS.txt
+          echo "Both APKs are signed with the same certificate: $HW_CERT"
+          ls -lh out/
+
+      - name: Upload both signed APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pony-Chaos-Hardware-Canvas-and-OpenGLES
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
