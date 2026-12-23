@@ -62,44 +62,44 @@ class GamesActivity : Activity() {
             setPadding(dp(6), 0, dp(6), dp(18))
         }, matchWrap())
 
-        page.addView(gameCard("2048", "Соединяй одинаковые числа и доберись до 2048.") {
+        page.addView(gameCard("2048", "Объединяй одинаковые плитки и набирай очки.") {
             show2048()
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Шашки", "Классические шашки: против компьютера или вдвоём на одном устройстве.") {
+        page.addView(gameCard("Шашки", "Победи соперника, лишив его возможных ходов.") {
             showCheckers()
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Сапёр", "Ищи безопасные клетки. Долгое нажатие ставит флажок.") {
+        page.addView(gameCard("Сапёр", "Найди все клетки без мин.") {
             showMinesweeper()
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Крестики-нолики", "Играй против компьютера или вдвоём на одном устройстве.") {
+        page.addView(gameCard("Крестики-нолики", "Собери три одинаковых знака в ряд.") {
             showTicTacToe()
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Портау", "Заполняй слоты от туза до короля, набирай очки и забирай джокеров у компьютера.") {
+        page.addView(gameCard("Портау", "Заполняй карточные слоты и набирай больше очков, чем соперник.") {
             startActivity(Intent(this, PortauActivity::class.java))
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("UNO", "Классическая UNO против компьютера: совпадай цветом или значением, используй спецкарты и объявляй UNO.") {
+        page.addView(gameCard("UNO", "Избавься от всех карт раньше соперника.") {
             startActivity(Intent(this, UnoActivity::class.java))
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Flappy Pegasus", "Помоги пегасу пролететь между препятствиями. Касание — взмах крыльев.") {
+        page.addView(gameCard("Flappy Pegasus", "Пролетай между препятствиями и набирай очки.") {
             openExtraArcade(ArcadeExtraActivity.GAME_FLAPPY)
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Башня с крана", "Отпускай качающиеся этажи и постарайся построить башню как можно выше.") {
+        page.addView(gameCard("Башня с крана", "Точно устанавливай качающиеся этажи и удерживай башню.") {
             openExtraArcade(ArcadeExtraActivity.GAME_TOWER)
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Pony Jump", "Прыгай по платформам всё выше. Удерживай левую или правую часть экрана, чтобы двигаться.") {
+        page.addView(gameCard("Pony Jump", "Прыгай по платформам и забирайся как можно выше.") {
             openExtraArcade(ArcadeExtraActivity.GAME_JUMP)
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Pony Star Defender", "Космическая аркада: уклоняйся от магических зарядов, собирай звёзды и побеждай боссов.") {
+        page.addView(gameCard("Pony Star Defender", "Уклоняйся от атак, собирай усиления и побеждай боссов.") {
             startActivity(Intent(this, BulletHellActivity::class.java))
         }, matchWrap().apply { bottomMargin = dp(10) })
 
-        page.addView(gameCard("Змейка", "Собирай еду, расти и ставь рекорды. Управление — четырьмя стрелками внизу экрана.") {
+        page.addView(gameCard("Змейка", "Собирай еду, увеличивай длину и ставь рекорды.") {
             startActivity(Intent(this, SnakeActivity::class.java))
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Тетрис", "Собирай линии, вращай фигуры и повышай уровень.") {
+        page.addView(gameCard("Тетрис", "Собирай линии и повышай уровень.") {
             startActivity(Intent(this, TetrisActivity::class.java))
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Шахматы", "Сыграй белыми против очень сильного компьютера Stockfish. Работает офлайн.") {
+        page.addView(gameCard("Шахматы", "Сыграй белыми против шахматного движка Stockfish.") {
             startActivity(Intent(this, ChessActivity::class.java))
         }, matchWrap().apply { bottomMargin = dp(10) })
         showPage(page)
@@ -110,12 +110,19 @@ class GamesActivity : Activity() {
     }
 
     private fun show2048() {
-        val page = createGamePage("2048", "Свайпай по полю, чтобы сдвигать плитки. Одинаковые числа объединяются.")
+        val page = createGamePage("2048", "Объединяй одинаковые числа.")
         val scoreText = makeText("Очки: 0", 17f, ink).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(10))
         }
         page.addView(scoreText, matchWrap())
+        page.addView(actionButton("Правила") {
+            AlertDialog.Builder(this)
+                .setTitle("Правила — 2048")
+                .setMessage("Сдвигай все плитки в одном направлении. Две соседние плитки с одинаковым числом объединяются в одну с удвоенным значением. За объединения начисляются очки. Цель — получить плитку 2048; после этого можно продолжать игру. Партия заканчивается, когда больше нет возможных ходов.")
+                .setPositiveButton("Понятно", null)
+                .show()
+        }, matchWrap())
         val board = Game2048View(this) { score, won, finished ->
             scoreText.text = when {
                 finished -> "Очки: $score · Ходов больше нет"
@@ -133,15 +140,11 @@ class GamesActivity : Activity() {
         page.addView(actionButton("Новая игра") { board.newGame() }, matchWrap().apply {
             topMargin = dp(14)
         })
-        page.addView(makeText("Управление: свайпы вверх, вниз, влево и вправо.", 13f, muted).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, dp(12))
-        }, matchWrap())
         showPage(page)
     }
 
     private fun showMinesweeper() {
-        val page = createGamePage("Сапёр", "Выбери размер поля и сложность. Первое открытие всегда безопасное.")
+        val page = createGamePage("Сапёр", "Найди все клетки без мин.")
         val presets = listOf(
             MinePreset("Лёгкий", 9, 10),
             MinePreset("Средний", 12, 20),
@@ -154,6 +157,13 @@ class GamesActivity : Activity() {
             setPadding(dp(2), dp(8), dp(2), dp(10))
         }
         page.addView(status, matchWrap())
+        page.addView(actionButton("Правила") {
+            AlertDialog.Builder(this)
+                .setTitle("Правила — Сапёр")
+                .setMessage("Открывай клетки и избегай мин. Число в открытой клетке показывает, сколько мин находится в восьми соседних клетках. Долгое нажатие ставит или снимает флажок. Первое открытие в новой партии всегда безопасно. Победа засчитывается, когда открыты все безопасные клетки.")
+                .setPositiveButton("Понятно", null)
+                .show()
+        }, matchWrap())
 
         val presetRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -264,15 +274,11 @@ class GamesActivity : Activity() {
             status.text = state.statusText()
             render()
         }, matchWrap().apply { topMargin = dp(14) })
-        page.addView(makeText("Удерживай клетку, чтобы поставить или снять флажок. После проигрыша все мины будут показаны.", 13f, muted).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(4), dp(10), dp(4), dp(14))
-        }, matchWrap())
         showPage(page)
     }
 
     private fun showCheckers() {
-        val page = createGamePage("Шашки", "Выбери режим и настрой правила перед началом партии.")
+        val page = createGamePage("Шашки", "Победи соперника, лишив его возможных ходов.")
         var vsComputer = true
         val status = makeText("Ход светлых", 16f, ink).apply {
             gravity = Gravity.CENTER
@@ -346,7 +352,7 @@ class GamesActivity : Activity() {
     }
 
     private fun showTicTacToe() {
-        val page = createGamePage("Крестики-нолики", "Первый игрок — X. Можно играть вдвоём или против компьютера.")
+        val page = createGamePage("Крестики-нолики", "Собери три одинаковых знака в ряд.")
         var vsComputer = true
         var turn = "X"
         var finished = false
@@ -398,6 +404,13 @@ class GamesActivity : Activity() {
         }
         val modeButton = actionButton("Режим: против компьютера") { }
         page.addView(modeButton, matchWrap())
+        page.addView(actionButton("Правила") {
+            AlertDialog.Builder(this)
+                .setTitle("Правила — крестики-нолики")
+                .setMessage("Игроки по очереди ставят X и O в пустые клетки. Побеждает тот, кто первым соберёт три своих знака по горизонтали, вертикали или диагонали. Если поле заполнено и победителя нет, партия заканчивается вничью.")
+                .setPositiveButton("Понятно", null)
+                .show()
+        }, matchWrap().apply { topMargin = dp(6) })
         modeButton.setOnClickListener {
             vsComputer = !vsComputer
             modeButton.text = if (vsComputer) "Режим: против компьютера" else "Режим: два игрока"
@@ -453,10 +466,6 @@ class GamesActivity : Activity() {
         page.addView(actionButton("Новая партия") { reset() }, matchWrap().apply {
             topMargin = dp(14)
         })
-        page.addView(makeText("Компьютер играет оптимально и не должен проигрывать при безошибочной игре человека.", 13f, muted).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(4), dp(10), dp(4), dp(12))
-        }, matchWrap())
         showPage(page)
     }
 
