@@ -432,12 +432,12 @@ private class PortauModel {
             // Забранный с поля джокер и есть карта на замену.
             playerHand.add(existing!!.card)
             board[slot] = PortauPlaced(card, 0)
-            status = unoPenaltyNotice + "Ты забрал джокер! Очки за захват не начисляются."
+            status = "Ты забрал джокер! Очки за захват не начисляются."
         } else {
             val earned = pointsForSlot(slot)
             board[slot] = PortauPlaced(card, 0)
             playerScore += earned
-            status = unoPenaltyNotice + "Ты получил $earned очк."
+            status = "Ты получил $earned очк."
             // При обычном ходе сразу добираем одну карту из колоды.
             drawCard()?.let(playerHand::add)
         }
@@ -1113,20 +1113,20 @@ private class UnoModel {
             "DRAW2" -> {
                 val taken = drawCards(botHand, 2)
                 playerTurn = true
-                status = "Соперник взял " + taken + " карты из-за +2. Ты ходишь снова." + unoNotice
+                status = unoPenaltyNotice + "Соперник взял " + taken + " карты из-за +2. Ты ходишь снова." + unoNotice
             }
             "WILD4" -> {
                 val taken = drawCards(botHand, 4)
                 playerTurn = true
-                status = "Соперник взял " + taken + " карты из-за +4. Ты ходишь снова." + unoNotice
+                status = unoPenaltyNotice + "Соперник взял " + taken + " карты из-за +4. Ты ходишь снова." + unoNotice
             }
             "SKIP", "REVERSE" -> {
                 playerTurn = true
-                status = "В игре на двоих ход соперника пропущен. Ты ходишь снова." + unoNotice
+                status = unoPenaltyNotice + "В игре на двоих ход соперника пропущен. Ты ходишь снова." + unoNotice
             }
             else -> {
                 playerTurn = false
-                status = if (playerUnoPending) {
+                status = unoPenaltyNotice + if (playerUnoPending) {
                     "У тебя осталась одна карта — нажми UNO! Ход соперника…"
                 } else {
                     "Ход соперника…"
