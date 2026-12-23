@@ -58,19 +58,19 @@ class GamesActivity : Activity() {
         page.addView(gameCard("2048", "Соединяй одинаковые числа и доберись до 2048.") {
             show2048()
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Шашки", "Классическая игра для двух игроков на одном устройстве.") {
+        page.addView(gameCard("Шашки", "Классические шашки: против компьютера или вдвоём на одном устройстве.") {
             showCheckers()
         }, matchWrap().apply { bottomMargin = dp(10) })
         page.addView(gameCard("Сапёр", "Ищи безопасные клетки. Долгое нажатие ставит флажок.") {
             showMinesweeper()
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Крестики-нолики", "Быстрая партия для двух игроков.") {
+        page.addView(gameCard("Крестики-нолики", "Играй против компьютера или вдвоём на одном устройстве.") {
             showTicTacToe()
         }, matchWrap().apply { bottomMargin = dp(10) })
         page.addView(gameCard("Портау", "Карточная стратегия в духе Warframe: набирай очки, захватывай джокеры и мешай сопернику.") {
             startActivity(Intent(this, PortauActivity::class.java))
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("UNO", "Классическая карточная игра против компьютера с дополнительными обменами карт за очки.") {
+        page.addView(gameCard("UNO", "Классическая UNO против компьютера: совпадай цветом или значением, используй спецкарты и объявляй UNO.") {
             startActivity(Intent(this, UnoActivity::class.java))
         }, matchWrap().apply { bottomMargin = dp(10) })
         page.addView(gameCard("Flappy Pegasus", "Помоги пегасу пролететь между препятствиями. Касание — взмах крыльев.") {
@@ -79,7 +79,7 @@ class GamesActivity : Activity() {
         page.addView(gameCard("Башня с крана", "Отпускай качающиеся этажи и постарайся построить башню как можно выше.") {
             openExtraArcade(ArcadeExtraActivity.GAME_TOWER)
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Pony Jump", "Прыгай по платформам всё выше. Управление — касанием левой или правой стороны.") {
+        page.addView(gameCard("Pony Jump", "Прыгай по платформам всё выше. Удерживай левую или правую часть экрана, чтобы двигаться.") {
             openExtraArcade(ArcadeExtraActivity.GAME_JUMP)
         }, matchWrap().apply { bottomMargin = dp(10) })
         page.addView(gameCard("Pony Star Defender", "Космическая аркада: уклоняйся от магических зарядов, собирай звёзды и побеждай боссов.") {
