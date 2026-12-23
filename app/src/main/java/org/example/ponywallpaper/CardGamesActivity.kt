@@ -1,6 +1,9 @@
 package org.example.ponywallpaper
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -10,6 +13,8 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -135,6 +140,15 @@ class PortauActivity : CardGameBaseActivity() {
     private lateinit var tradeAllButton: TextView
     private var selectedCardIndex: Int? = null
     private var screenActive = true
+    private var activeCardFlight: ImageView? = null
+
+    private data class CardFlightSnapshot(
+        val bitmap: Bitmap,
+        val screenX: Int,
+        val screenY: Int,
+        val width: Int,
+        val height: Int
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -147,19 +161,34 @@ class PortauActivity : CardGameBaseActivity() {
     override fun onDestroy() {
         screenActive = false
         botHandler.removeCallbacksAndMessages(null)
+        activeCardFlight?.let { flight ->
+            flight.animate().cancel()
+            (flight.parent as? ViewGroup)?.removeView(flight)
+            (flight.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.let {
+                if (!it.isRecycled) it.recycle()
+            }
+            activeCardFlight = null
+        }
         super.onDestroy()
     }
 
     private fun buildScreen() {
         val root = page(
             "Портау",
-            "Заполняй слоты от туза до короля. Очки зависят от расстояния до соседних карт. Игра против компьютера."
+            "Соревнуйся с компьютером за заполнение карточных слотов."
         )
         status = label("Твой ход", 15f, CardGamePalette.ink, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(4), 0, dp(6))
         }
         root.addView(status, matchWrap())
+        root.addView(button("Правила") {
+            AlertDialog.Builder(this)
+                .setTitle("Правила — Портау")
+                .setMessage("Поле состоит из 13 слотов — от туза до короля. Обычную карту можно поставить только в слот своего достоинства; джокер — в любой свободный слот. Подходящей картой можно заменить джокер соперника и забрать его в руку, но очки за захват не начисляются. За обычную установку начисляется 2 очка, если с одной стороны нет соседней карты, 4 — если расстояния до ближайших карт слева и справа разные, и 7 — если расстояния одинаковые. После обычного хода добирается одна карта. Обмен одной карты стоит 1 очко; полученную при обмене карту нельзя обменять повторно в этом ходу. Если доступных ходов нет, можно бесплатно сменить всю руку, но ход будет пропущен. Когда все слоты заняты, побеждает игрок с большим количеством очков.")
+                .setPositiveButton("Понятно", null)
+                .show()
+        }, matchWrap().apply { bottomMargin = dp(6) })
         scoreLine = label("Ты: 0 · Соперник: 0", 14f, CardGamePalette.muted).apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(12))
@@ -213,10 +242,6 @@ class PortauActivity : CardGameBaseActivity() {
             selectedCardIndex = null
             render()
         }, matchWrap().apply { topMargin = dp(8) })
-        root.addView(label(
-            "Все четыре карты соперника видны лицевой стороной. На поле также видны масти сыгранных карт. Правила очков: 2 — нет двух соседних карт; 4 — расстояния разные; 7 — одинаковые. Джокер ставится в любой свободный слот. Подходящей картой можно забрать джокер без очков. Обмен любой карты стоит 1 очко; за ход можно обменять несколько карт, но полученные карты нельзя обменивать повторно до следующего хода. Если нет доступных ходов, можно бесплатно сменить всю руку — это пропускает ход и не отнимает очки.",
-            12f, CardGamePalette.muted
-        ).apply { setPadding(dp(2), dp(12), dp(2), dp(4)) }, matchWrap())
         show(root)
     }
 
@@ -252,8 +277,10 @@ class PortauActivity : CardGameBaseActivity() {
                     model.status = if (placed == null) "Сначала выбери карту в руке." else "Этот слот уже занят."
                     render()
                 } else if (model.playPlayerCard(selected, slot)) {
+                    val flight = handRow.getChildAt(selected)?.let(::captureCardFlight)
                     selectedCardIndex = null
                     render()
+                    if (flight != null) animateCardFlight(flight, slot)
                     scheduleBot()
                 } else {
                     status.text = model.status
@@ -310,14 +337,81 @@ class PortauActivity : CardGameBaseActivity() {
         }
     }
 
+    private fun captureCardFlight(source: View): CardFlightSnapshot? {
+        if (source.width <= 0 || source.height <= 0) return null
+        val bitmap = try {
+            Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888).also {
+                source.draw(Canvas(it))
+            }
+        } catch (_: Exception) {
+            return null
+        }
+        val location = IntArray(2)
+        source.getLocationOnScreen(location)
+        return CardFlightSnapshot(bitmap, location[0], location[1], source.width, source.height)
+    }
+
+    private fun animateCardFlight(snapshot: CardFlightSnapshot, slot: Int) {
+        boardRow.post {
+            val target = boardRow.getChildAt(slot)
+            val content = findViewById<FrameLayout>(android.R.id.content)
+            if (target == null || content == null || isFinishing) {
+                if (!snapshot.bitmap.isRecycled) snapshot.bitmap.recycle()
+                return@post
+            }
+            val targetLocation = IntArray(2)
+            val contentLocation = IntArray(2)
+            target.getLocationOnScreen(targetLocation)
+            content.getLocationOnScreen(contentLocation)
+            val image = ImageView(this).apply {
+                setImageBitmap(snapshot.bitmap)
+                scaleType = ImageView.ScaleType.FIT_XY
+                isClickable = false
+                isFocusable = false
+            }
+            val layoutParams = FrameLayout.LayoutParams(snapshot.width, snapshot.height).apply {
+                leftMargin = snapshot.screenX - contentLocation[0]
+                topMargin = snapshot.screenY - contentLocation[1]
+            }
+            activeCardFlight?.let { old ->
+                old.animate().cancel()
+                (old.parent as? ViewGroup)?.removeView(old)
+            }
+            content.addView(image, layoutParams)
+            activeCardFlight = image
+            image.pivotX = 0f
+            image.pivotY = 0f
+            image.animate()
+                .translationX((targetLocation[0] - snapshot.screenX).toFloat())
+                .translationY((targetLocation[1] - snapshot.screenY).toFloat())
+                .scaleX(target.width.toFloat() / snapshot.width.coerceAtLeast(1))
+                .scaleY(target.height.toFloat() / snapshot.height.coerceAtLeast(1))
+                .alpha(0.18f)
+                .setDuration(290L)
+                .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
+                .withEndAction {
+                    (image.parent as? ViewGroup)?.removeView(image)
+                    if (activeCardFlight === image) activeCardFlight = null
+                    if (!snapshot.bitmap.isRecycled) snapshot.bitmap.recycle()
+                }
+                .start()
+        }
+    }
+
     private fun scheduleBot() {
         if (model.finished || model.playerTurn) return
         botHandler.removeCallbacksAndMessages(null)
         botHandler.postDelayed({
             if (screenActive && !isFinishing && !model.finished && !model.playerTurn) {
-                model.playBotTurn()
+                val previousHand = model.botVisibleHand
+                val played = model.playBotTurn()
+                val sourceIndex = played?.first?.let { id ->
+                    previousHand.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+                }
+                val flight = sourceIndex?.let { opponentHandRow.getChildAt(it)?.let(::captureCardFlight) }
                 selectedCardIndex = null
                 render()
+                if (played != null && flight != null) animateCardFlight(flight, played.second)
             }
         }, 650L)
     }
@@ -468,8 +562,8 @@ private class PortauModel {
         return true
     }
 
-    fun playBotTurn() {
-        if (finished || playerTurn) return
+    fun playBotTurn(): Pair<Int, Int>? {
+        if (finished || playerTurn) return null
 
         // Если ходов нет, бот может обменять старые карты по одной за 1 очко.
         // Карты, полученные при таких обменах, блокируются до конца его хода.
@@ -500,13 +594,13 @@ private class PortauModel {
             } else {
                 "Сопернику нечем ходить: он бесплатно сменил всю руку и пропустил ход. Твой ход."
             }
-            return
+            return null
         }
 
         val best = moves.maxByOrNull { (_, slot) ->
             val occupied = board[slot]
             if (occupied?.card?.joker == true) 8 else pointsForSlot(slot)
-        } ?: return
+        } ?: return null
         val card = botHand.removeAt(best.first)
         val old = board[best.second]
         if (old?.card?.joker == true && !card.joker) {
@@ -522,6 +616,7 @@ private class PortauModel {
             drawCard()?.let(botHand::add)
         }
         finishOrPassToPlayer()
+        return card.id to best.second
     }
 
     private fun finishOrPassToBot() {
@@ -630,13 +725,20 @@ class UnoActivity : CardGameBaseActivity() {
     private fun buildScreen() {
         val root = page(
             "UNO",
-            "Классическая игра на двоих: совпадай цветом или значением, используй спецкарты и первым избавься от руки."
+            "Избавься от карт раньше соперника и набирай очки за его оставшуюся руку."
         )
         status = label("Твой ход", 15f, CardGamePalette.ink, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(4), 0, dp(6))
         }
         root.addView(status, matchWrap())
+        root.addView(button("Правила") {
+            AlertDialog.Builder(this)
+                .setTitle("Правила — UNO")
+                .setMessage("В начале раунда у каждого по 7 карт. В свой ход сыграй карту того же цвета или значения, либо возьми одну карту. Если взятая карта подходит, можно сыграть только её или передать ход. Когда остаётся одна карта, объяви UNO до следующего действия, иначе получишь 2 штрафные карты. Карта +2 заставляет соперника взять 2 карты и пропустить ход; +4 — взять 4 карты и пропустить ход. Складывать штрафы нельзя. +4 разрешено играть, только если нет карты текущего цвета. В игре на двоих «Пропуск» и «Реверс» дают тебе ещё один ход. Победитель раунда получает очки за карты соперника; матч заканчивается на 500 очках.")
+                .setPositiveButton("Понятно", null)
+                .show()
+        }, matchWrap().apply { bottomMargin = dp(6) })
 
         scoreLine = label("Очки: 0 : 0", 14f, CardGamePalette.muted).apply {
             gravity = Gravity.CENTER
@@ -727,10 +829,6 @@ class UnoActivity : CardGameBaseActivity() {
             render()
         }, matchWrap().apply { topMargin = dp(8) })
 
-        root.addView(label(
-            "Правила: в начале у каждого по 7 карт. За ход сыграй карту того же цвета или значения либо возьми одну карту. Если взятая карта подходит, можно сыграть только её или передать ход. Когда остаётся одна карта, нажми UNO до следующего действия; иначе при следующем действии возьмёшь 2 штрафные карты. +2 и +4 заставляют соперника взять карты и пропустить ход; складывать штрафы нельзя. +4 разрешено играть, только если у тебя нет карты текущего цвета. В игре на двоих «Пропуск» и «Реверс» дают тебе ещё один ход. За раунд победитель получает очки за карты соперника; матч заканчивается на 500 очках.",
-            12f, CardGamePalette.muted
-        ).apply { setPadding(dp(2), dp(12), dp(2), dp(4)) }, matchWrap())
 
         show(root)
     }
