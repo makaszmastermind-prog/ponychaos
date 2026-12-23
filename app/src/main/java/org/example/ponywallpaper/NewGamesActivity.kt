@@ -378,7 +378,7 @@ class TetrisActivity : Activity() {
             gravity = Gravity.CENTER
         }
         secondRow.addView(gameButton("↓", 19f) { game.softDrop() }, controlWeight())
-        secondRow.addView(gameButton("Сбросить", 14f) { game.hardDrop() }, controlWeight().apply {
+        secondRow.addView(gameButton("Сбросить вниз", 14f) { game.hardDrop() }, controlWeight().apply {
             leftMargin = dp(5); rightMargin = dp(5)
         })
         pauseButton = gameButton("Пауза", 14f) {
