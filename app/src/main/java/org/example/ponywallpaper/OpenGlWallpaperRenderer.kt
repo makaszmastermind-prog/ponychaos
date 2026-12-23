@@ -625,8 +625,11 @@ internal class OpenGlWallpaperRenderer(
         val uRight = (quad.sourceRight / bitmapWidth).coerceIn(0f, 1f)
         val u0 = if (quad.mirrorX) uRight else uLeft
         val u1 = if (quad.mirrorX) uLeft else uRight
-        val vTop = 1f - (quad.sourceTop / bitmapHeight).coerceIn(0f, 1f)
-        val vBottom = 1f - (quad.sourceBottom / bitmapHeight).coerceIn(0f, 1f)
+        // Android Bitmap rows are uploaded in top-to-bottom order by GLUtils.
+        // Map the top screen edge to the bitmap's top row (V=0); otherwise
+        // sprites are vertically inverted and the panorama crop samples the sky.
+        val vTop = (quad.sourceTop / bitmapHeight).coerceIn(0f, 1f)
+        val vBottom = (quad.sourceBottom / bitmapHeight).coerceIn(0f, 1f)
 
         fillQuad(quad.rect, u0, vTop, u1, vBottom, true)
         drawQuad()
