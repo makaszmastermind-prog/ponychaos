@@ -632,6 +632,18 @@ private class Game2048View(
     context: android.content.Context,
     private val onStateChanged: (score: Int, won: Boolean, finished: Boolean) -> Unit
 ) : View(context) {
+    private data class MovingTile(
+        val fromRow: Int,
+        val fromCol: Int,
+        val toRow: Int,
+        val toCol: Int,
+        val value: Int,
+        val mergeId: Int? = null,
+        val mergedValue: Int? = null
+    )
+
+    private data class SourceTile(val row: Int, val col: Int, val value: Int)
+
     private val density = resources.displayMetrics.density
     private val board = Array(4) { IntArray(4) }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -642,12 +654,28 @@ private class Game2048View(
     private var downY = 0f
     private val gap = 7f * density
     private val corner = 7f * density
+    private var movingTiles: List<MovingTile> = emptyList()
+    private var moveProgress = 1f
+    private var movementAnimator: ValueAnimator? = null
+    private var spawnPosition: Pair<Int, Int>? = null
+    private var spawnProgress = 1f
+    private var spawnAnimator: ValueAnimator? = null
+    private var animationGeneration = 0
 
     init {
         newGame()
     }
 
     fun newGame() {
+        animationGeneration++
+        movementAnimator?.cancel()
+        spawnAnimator?.cancel()
+        movementAnimator = null
+        spawnAnimator = null
+        movingTiles = emptyList()
+        spawnPosition = null
+        moveProgress = 1f
+        spawnProgress = 1f
         for (r in 0..3) board[r].fill(0)
         score = 0
         hasWon = false
@@ -663,24 +691,91 @@ private class Game2048View(
         val side = min(width.toFloat(), height.toFloat())
         val left = (width - side) / 2f
         val top = (height - side) / 2f
+        paint.alpha = 255
         paint.color = Color.rgb(187, 173, 160)
         canvas.drawRoundRect(RectF(left, top, left + side, top + side), 12f * density, 12f * density, paint)
         val cell = (side - gap * 5f) / 4f
+
         for (r in 0..3) for (c in 0..3) {
             val x = left + gap + c * (cell + gap)
             val y = top + gap + r * (cell + gap)
-            val value = board[r][c]
-            paint.color = tileColor(value)
+            paint.alpha = 255
+            paint.color = tileColor(0)
             canvas.drawRoundRect(RectF(x, y, x + cell, y + cell), corner, corner, paint)
-            if (value != 0) {
-                paint.color = if (value <= 4) Color.rgb(105, 94, 82) else Color.WHITE
-                paint.textAlign = Paint.Align.CENTER
-                paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-                paint.textSize = cell * if (value >= 1024) 0.28f else if (value >= 128) 0.32f else 0.38f
-                val baseline = y + cell / 2f - (paint.ascent() + paint.descent()) / 2f
-                canvas.drawText(value.toString(), x + cell / 2f, baseline, paint)
+        }
+
+        val movingSources = movingTiles.map { it.fromRow to it.fromCol }.toSet()
+        for (r in 0..3) for (c in 0..3) {
+            val value = board[r][c]
+            if (value == 0 || (r to c) in movingSources) continue
+            val x = left + gap + c * (cell + gap) + cell / 2f
+            val y = top + gap + r * (cell + gap) + cell / 2f
+            val scale = if (spawnPosition == (r to c)) spawnProgress else 1f
+            drawTile(canvas, x, y, cell, value, scale, 1f)
+        }
+
+        val progress = moveProgress
+        movingTiles.filter { it.mergeId == null }.forEach { tile ->
+            val x = tileCenterX(left, cell, tile.toCol, tile.fromCol, progress)
+            val y = tileCenterY(top, cell, tile.toRow, tile.fromRow, progress)
+            drawTile(canvas, x, y, cell, tile.value, 1f, 1f)
+        }
+
+        val mergeGroups = movingTiles.filter { it.mergeId != null }.groupBy { it.mergeId }
+        mergeGroups.values.forEach { group ->
+            val first = group.first()
+            val targetX = left + gap + first.toCol * (cell + gap) + cell / 2f
+            val targetY = top + gap + first.toRow * (cell + gap) + cell / 2f
+            if (progress < 0.82f) {
+                val alpha = ((0.82f - progress) / 0.42f).coerceIn(0f, 1f)
+                group.forEach { tile ->
+                    val x = tileCenterX(left, cell, tile.toCol, tile.fromCol, progress)
+                    val y = tileCenterY(top, cell, tile.toRow, tile.fromRow, progress)
+                    drawTile(canvas, x, y, cell, tile.value, 1f, alpha)
+                }
+            } else {
+                val mergeProgress = ((progress - 0.82f) / 0.18f).coerceIn(0f, 1f)
+                val scale = 0.82f + 0.18f * mergeProgress
+                drawTile(canvas, targetX, targetY, cell, first.mergedValue ?: first.value, scale, 1f)
             }
         }
+    }
+
+    private fun tileCenterX(left: Float, cell: Float, targetCol: Int, sourceCol: Int, progress: Float): Float {
+        val from = left + gap + sourceCol * (cell + gap) + cell / 2f
+        val to = left + gap + targetCol * (cell + gap) + cell / 2f
+        return from + (to - from) * progress
+    }
+
+    private fun tileCenterY(top: Float, cell: Float, targetRow: Int, sourceRow: Int, progress: Float): Float {
+        val from = top + gap + sourceRow * (cell + gap) + cell / 2f
+        val to = top + gap + targetRow * (cell + gap) + cell / 2f
+        return from + (to - from) * progress
+    }
+
+    private fun drawTile(
+        canvas: Canvas,
+        centerX: Float,
+        centerY: Float,
+        cell: Float,
+        value: Int,
+        scale: Float,
+        alpha: Float
+    ) {
+        val half = cell * 0.46f * scale
+        val rect = RectF(centerX - half, centerY - half, centerX + half, centerY + half)
+        paint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
+        paint.color = tileColor(value)
+        canvas.drawRoundRect(rect, corner * scale, corner * scale, paint)
+        if (value != 0 && alpha > 0f) {
+            paint.color = if (value <= 4) Color.rgb(105, 94, 82) else Color.WHITE
+            paint.textAlign = Paint.Align.CENTER
+            paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            paint.textSize = cell * if (value >= 1024) 0.28f else if (value >= 128) 0.32f else 0.38f
+            val baseline = centerY - (paint.ascent() + paint.descent()) / 2f
+            canvas.drawText(value.toString(), centerX, baseline, paint)
+        }
+        paint.alpha = 255
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -693,6 +788,7 @@ private class Game2048View(
             }
             MotionEvent.ACTION_UP -> {
                 parent?.requestDisallowInterceptTouchEvent(false)
+                if (movementAnimator != null || spawnAnimator != null) return true
                 val dx = event.x - downX
                 val dy = event.y - downY
                 if (maxOf(abs(dx), abs(dy)) > 28f * density) {
@@ -711,51 +807,138 @@ private class Game2048View(
         return true
     }
 
+    override fun onDetachedFromWindow() {
+        animationGeneration++
+        movementAnimator?.cancel()
+        spawnAnimator?.cancel()
+        movementAnimator = null
+        spawnAnimator = null
+        movingTiles = emptyList()
+        spawnPosition = null
+        super.onDetachedFromWindow()
+    }
+
     private enum class Direction { LEFT, RIGHT, UP, DOWN }
 
     private fun move(direction: Direction) {
-        if (isFinished) return
-        var changed = false
-        for (lineIndex in 0..3) {
-            val values = (0..3).map { step ->
-                val (r, c) = when (direction) {
-                    Direction.LEFT -> lineIndex to step
-                    Direction.RIGHT -> lineIndex to (3 - step)
-                    Direction.UP -> step to lineIndex
-                    Direction.DOWN -> (3 - step) to lineIndex
-                }
-                board[r][c]
+        if (isFinished || movementAnimator != null || spawnAnimator != null) return
+
+        val nextBoard = Array(4) { IntArray(4) }
+        val motions = mutableListOf<MovingTile>()
+        var gainedScore = 0
+        var nextMergeId = 0
+
+        fun linePosition(line: Int, step: Int): Pair<Int, Int> = when (direction) {
+            Direction.LEFT -> line to step
+            Direction.RIGHT -> line to (3 - step)
+            Direction.UP -> step to line
+            Direction.DOWN -> (3 - step) to line
+        }
+
+        for (line in 0..3) {
+            val positions = (0..3).map { linePosition(line, it) }
+            val sources = positions.mapNotNull { (r, c) ->
+                board[r][c].takeIf { it != 0 }?.let { SourceTile(r, c, it) }
             }
-            val merged = merge(values)
-            if (merged != values) changed = true
-            for (step in 0..3) {
-                val (r, c) = when (direction) {
-                    Direction.LEFT -> lineIndex to step
-                    Direction.RIGHT -> lineIndex to (3 - step)
-                    Direction.UP -> step to lineIndex
-                    Direction.DOWN -> (3 - step) to lineIndex
+            var input = 0
+            var output = 0
+            while (input < sources.size) {
+                val first = sources[input]
+                val second = sources.getOrNull(input + 1)
+                val target = positions[output]
+                if (second != null && second.value == first.value) {
+                    val mergedValue = first.value * 2
+                    nextBoard[target.first][target.second] = mergedValue
+                    motions.add(MovingTile(first.row, first.col, target.first, target.second,
+                        first.value, nextMergeId, mergedValue))
+                    motions.add(MovingTile(second.row, second.col, target.first, target.second,
+                        second.value, nextMergeId, mergedValue))
+                    nextMergeId++
+                    gainedScore += mergedValue
+                    input += 2
+                } else {
+                    nextBoard[target.first][target.second] = first.value
+                    if (first.row != target.first || first.col != target.second) {
+                        motions.add(MovingTile(first.row, first.col, target.first, target.second, first.value))
+                    }
+                    input++
                 }
-                board[r][c] = merged[step]
+                output++
             }
         }
-        if (changed) {
-            spawnTile()
-            if (!hasWon && board.any { row -> row.any { it == 2048 } }) hasWon = true
-            if (!canMove()) isFinished = true
-            notifyChange()
-            invalidate()
+
+        val changed = (0..3).any { r -> (0..3).any { c -> nextBoard[r][c] != board[r][c] } }
+        if (!changed) return
+
+        movingTiles = motions
+        moveProgress = 0f
+        val token = ++animationGeneration
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 190L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                if (token == animationGeneration) {
+                    moveProgress = it.animatedValue as Float
+                    invalidate()
+                }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (token != animationGeneration) return
+                    movementAnimator = null
+                    movingTiles = emptyList()
+                    for (r in 0..3) nextBoard[r].copyInto(board[r])
+                    score += gainedScore
+                    if (!hasWon && board.any { row -> row.any { it == 2048 } }) hasWon = true
+                    val spawned = spawnTile()
+                    if (spawned != null) animateSpawn(spawned, token)
+                    else {
+                        if (!canMove()) isFinished = true
+                        notifyChange()
+                        invalidate()
+                    }
+                }
+            })
         }
+        movementAnimator = animator
+        animator.start()
+    }
+
+    private fun animateSpawn(position: Pair<Int, Int>, moveToken: Int) {
+        spawnPosition = position
+        spawnProgress = 0.15f
+        val animator = ValueAnimator.ofFloat(0.15f, 1f).apply {
+            duration = 125L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                if (moveToken == animationGeneration) {
+                    spawnProgress = it.animatedValue as Float
+                    invalidate()
+                }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (moveToken != animationGeneration) return
+                    spawnAnimator = null
+                    spawnPosition = null
+                    spawnProgress = 1f
+                    if (!canMove()) isFinished = true
+                    notifyChange()
+                    invalidate()
+                }
+            })
+        }
+        spawnAnimator = animator
+        animator.start()
     }
 
     private fun merge(values: List<Int>): List<Int> {
-        val compact = values.filter { it != 0 }.toMutableList()
+        val compact = values.filter { it != 0 }
         val result = mutableListOf<Int>()
         var i = 0
         while (i < compact.size) {
             if (i + 1 < compact.size && compact[i] == compact[i + 1]) {
-                val merged = compact[i] * 2
-                result.add(merged)
-                score += merged
+                result.add(compact[i] * 2)
                 i += 2
             } else {
                 result.add(compact[i])
@@ -766,13 +949,13 @@ private class Game2048View(
         return result
     }
 
-    private fun spawnTile() {
+    private fun spawnTile(): Pair<Int, Int>? {
         val empty = mutableListOf<Pair<Int, Int>>()
         for (r in 0..3) for (c in 0..3) if (board[r][c] == 0) empty.add(r to c)
-        if (empty.isNotEmpty()) {
-            val (r, c) = empty.random()
-            board[r][c] = if (Random.nextInt(10) == 0) 4 else 2
-        }
+        if (empty.isEmpty()) return null
+        val position = empty.random()
+        board[position.first][position.second] = if (Random.nextInt(10) == 0) 4 else 2
+        return position
     }
 
     private fun canMove(): Boolean {
