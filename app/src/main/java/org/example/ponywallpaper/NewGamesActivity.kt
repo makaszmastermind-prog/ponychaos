@@ -1,5 +1,8 @@
 package org.example.ponywallpaper
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -15,6 +18,7 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,7 +36,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.min
 import kotlin.random.Random
 
@@ -717,6 +723,7 @@ class ChessActivity : Activity() {
 
     override fun onDestroy() {
         gameSerial++
+        if (::chessBoard.isInitialized) chessBoard.cancelAnimation()
         scope.cancel()
         super.onDestroy()
     }
@@ -745,12 +752,19 @@ class ChessActivity : Activity() {
         val options = allowedMoves.filter { it.to == square }
         if (options.isNotEmpty()) {
             val move = options.firstOrNull { it.promotion == Piece.WHITE_QUEEN } ?: options.first()
+            val beforeFen = board.fen
             if (board.isMoveLegal(move, true) && board.doMove(move, true)) {
                 selectedFrom = null
                 allowedMoves = emptyList()
-                chessBoard.setPosition(board, null, emptyList())
-                if (updateGameStatus()) return
-                makeComputerMove()
+                thinking = true
+                status.text = "Ход анимируется…"
+                val serial = gameSerial
+                chessBoard.animateMove(beforeFen, board, move) {
+                    if (serial != gameSerial || isFinishing) return@animateMove
+                    thinking = false
+                    if (updateGameStatus()) return@animateMove
+                    makeComputerMove()
+                }
                 return
             }
         }
@@ -798,9 +812,15 @@ class ChessActivity : Activity() {
             }
             try {
                 val move = Move(result, Side.BLACK)
+                val beforeFen = board.fen
                 if (board.isMoveLegal(move, true) && board.doMove(move, true)) {
-                    chessBoard.setPosition(board, null, emptyList())
-                    updateGameStatus()
+                    thinking = true
+                    status.text = "Компьютер передвигает фигуру…"
+                    chessBoard.animateMove(beforeFen, board, move) {
+                        if (serial != gameSerial || isFinishing) return@animateMove
+                        thinking = false
+                        updateGameStatus()
+                    }
                 } else {
                     status.text = "Не удалось применить ход движка. Начни новую партию."
                     gameFinished = true
@@ -866,6 +886,7 @@ class ChessActivity : Activity() {
 
     private fun newGame() {
         gameSerial++
+        if (::chessBoard.isInitialized) chessBoard.cancelAnimation()
         thinking = false
         gameFinished = false
         selectedFrom = null
@@ -883,6 +904,19 @@ private class ChessBoardView(
     context: Context,
     private val onSquareTapped: (Square) -> Unit
 ) : View(context) {
+    private data class MoveAnimation(
+        val from: Square,
+        val to: Square,
+        val movingPiece: Piece,
+        val capturedPiece: Piece?,
+        val captureSquare: Square?,
+        val rookFrom: Square?,
+        val rookTo: Square?,
+        val rookPiece: Piece?,
+        val promotedPiece: Piece?,
+        var progress: Float = 0f
+    )
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val whiteSquare = Color.rgb(239, 226, 198)
     private val darkSquare = Color.rgb(121, 153, 133)
@@ -890,10 +924,124 @@ private class ChessBoardView(
     private var selected: Square? = null
     private var moves: List<Move> = emptyList()
 
+    private var activeAnimation: MoveAnimation? = null
+    private var moveAnimator: ValueAnimator? = null
+    private var animationGeneration = 0
+
     fun setPosition(board: Board, selected: Square?, moves: List<Move>) {
+        cancelAnimation()
         this.board = board
         this.selected = selected
         this.moves = moves
+        invalidate()
+    }
+
+    fun animateMove(
+        beforeFen: String,
+        updatedBoard: Board,
+        move: Move,
+        onFinished: () -> Unit
+    ) {
+        cancelAnimation()
+
+        val previousBoard = Board().apply { loadFromFen(beforeFen) }
+        val movingPiece = previousBoard.getPiece(move.from)
+        if (movingPiece == Piece.NONE) {
+            board = updatedBoard
+            selected = null
+            moves = emptyList()
+            invalidate()
+            onFinished()
+            return
+        }
+
+        val fromIndex = move.from.ordinal
+        val toIndex = move.to.ordinal
+        val fromFile = fromIndex % 8
+        val toFile = toIndex % 8
+        val isPawn = movingPiece == Piece.WHITE_PAWN || movingPiece == Piece.BLACK_PAWN
+
+        var capturedPiece = previousBoard.getPiece(move.to)
+        var captureSquare: Square? =
+            if (capturedPiece != Piece.NONE) move.to else null
+
+        // En passant removes a pawn from the square behind the destination.
+        if (isPawn && capturedPiece == Piece.NONE && fromFile != toFile) {
+            val capturedIndex = toIndex + if (movingPiece.getPieceSide() == Side.WHITE) -8 else 8
+            if (capturedIndex in 0..63) {
+                val enPassantSquare = Square.squareAt(capturedIndex)
+                val enPassantPiece = previousBoard.getPiece(enPassantSquare)
+                if (enPassantPiece != Piece.NONE) {
+                    capturedPiece = enPassantPiece
+                    captureSquare = enPassantSquare
+                }
+            }
+        }
+
+        // During castling, animate the rook alongside the king.
+        var rookFrom: Square? = null
+        var rookTo: Square? = null
+        var rookPiece: Piece? = null
+        val isKing = movingPiece == Piece.WHITE_KING || movingPiece == Piece.BLACK_KING
+        if (isKing && abs(toFile - fromFile) == 2) {
+            val rankBase = (fromIndex / 8) * 8
+            val kingSide = toFile > fromFile
+            val source = Square.squareAt(rankBase + if (kingSide) 7 else 0)
+            val target = Square.squareAt(rankBase + if (kingSide) 5 else 3)
+            val rook = previousBoard.getPiece(source)
+            if (rook != Piece.NONE) {
+                rookFrom = source
+                rookTo = target
+                rookPiece = rook
+            }
+        }
+
+        val resultingPiece = updatedBoard.getPiece(move.to)
+        val promotedPiece = if (isPawn && resultingPiece != movingPiece) resultingPiece else null
+
+        board = updatedBoard
+        selected = null
+        moves = emptyList()
+        activeAnimation = MoveAnimation(
+            from = move.from,
+            to = move.to,
+            movingPiece = movingPiece,
+            capturedPiece = capturedPiece.takeIf { it != Piece.NONE },
+            captureSquare = captureSquare,
+            rookFrom = rookFrom,
+            rookTo = rookTo,
+            rookPiece = rookPiece,
+            promotedPiece = promotedPiece
+        )
+
+        val generation = animationGeneration
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 310L
+            interpolator = DecelerateInterpolator(1.35f)
+            addUpdateListener {
+                activeAnimation?.progress = it.animatedValue as Float
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (generation != animationGeneration) return
+                    activeAnimation = null
+                    moveAnimator = null
+                    invalidate()
+                    onFinished()
+                }
+            })
+        }
+        moveAnimator = animator
+        animator.start()
+    }
+
+    fun cancelAnimation() {
+        animationGeneration++
+        val running = moveAnimator
+        moveAnimator = null
+        activeAnimation = null
+        running?.cancel()
         invalidate()
     }
 
@@ -905,12 +1053,23 @@ private class ChessBoardView(
         val cell = size / 8f
         val position = board ?: return
         val targets = moves.map { it.to }.toSet()
+        val animation = activeAnimation
+        val hiddenSquares = if (animation == null) {
+            emptySet()
+        } else {
+            buildSet {
+                add(animation.to)
+                animation.rookTo?.let { add(it) }
+            }
+        }
 
         for (row in 0 until 8) for (file in 0 until 8) {
             val rank = 7 - row
             val square = Square.squareAt(rank * 8 + file)
-            val rect = RectF(left + file * cell, top + row * cell,
-                left + (file + 1) * cell, top + (row + 1) * cell)
+            val rect = RectF(
+                left + file * cell, top + row * cell,
+                left + (file + 1) * cell, top + (row + 1) * cell
+            )
             paint.color = if ((rank + file) % 2 == 0) darkSquare else whiteSquare
             canvas.drawRect(rect, paint)
             if (square == selected) {
@@ -920,28 +1079,123 @@ private class ChessBoardView(
                 paint.color = Color.argb(100, 25, 95, 160)
                 canvas.drawRect(rect, paint)
             }
+
             val piece = position.getPiece(square)
-            if (piece != Piece.NONE) {
-                paint.textAlign = Paint.Align.CENTER
-                paint.textSize = cell * 0.76f
-                paint.typeface = Typeface.create("serif", Typeface.NORMAL)
-                paint.color = if (piece.getPieceSide() == Side.WHITE)
-                    Color.rgb(250, 250, 246) else Color.rgb(27, 35, 36)
-                val centerX = rect.centerX()
-                val centerY = rect.centerY() - (paint.ascent() + paint.descent()) / 2f
-                canvas.drawText(piece.fanSymbol, centerX, centerY, paint)
-                if (piece.getPieceSide() == Side.WHITE) {
-                    paint.style = Paint.Style.STROKE
-                    paint.strokeWidth = cell * 0.018f
-                    paint.color = Color.rgb(54, 61, 58)
-                    canvas.drawText(piece.fanSymbol, centerX, centerY, paint)
-                    paint.style = Paint.Style.FILL
-                }
+            if (piece != Piece.NONE && square !in hiddenSquares) {
+                drawPieceGlyph(canvas, piece, rect.centerX(), rect.centerY(), cell)
             }
+        }
+
+        if (animation != null) {
+            drawMoveAnimation(canvas, animation, left, top, cell)
         }
     }
 
+    private fun drawMoveAnimation(
+        canvas: Canvas,
+        animation: MoveAnimation,
+        left: Float,
+        top: Float,
+        cell: Float
+    ) {
+        val progress = animation.progress.coerceIn(0f, 1f)
+        val (fromX, fromY) = squareCenter(animation.from, left, top, cell)
+        val (toX, toY) = squareCenter(animation.to, left, top, cell)
+        val lift = sin(progress * Math.PI).toFloat() * cell * 0.12f
+        val x = fromX + (toX - fromX) * progress
+        val y = fromY + (toY - fromY) * progress - lift
+
+        animation.captureSquare?.let { captureSquare ->
+            val captured = animation.capturedPiece
+            if (captured != null) {
+                val (cx, cy) = squareCenter(captureSquare, left, top, cell)
+                val fade = (1f - progress).coerceIn(0f, 1f)
+                drawPieceGlyph(canvas, captured, cx, cy, cell, fade, 1f - progress * 0.16f)
+
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = cell * 0.035f
+                paint.color = Color.argb((115f * fade).toInt().coerceIn(0, 115), 255, 245, 220)
+                canvas.drawCircle(cx, cy, cell * (0.18f + progress * 0.34f), paint)
+                paint.style = Paint.Style.FILL
+            }
+        }
+
+        val promoted = animation.promotedPiece
+        if (promoted != null && progress >= 0.78f) {
+            val blend = ((progress - 0.78f) / 0.22f).coerceIn(0f, 1f)
+            drawPieceGlyph(
+                canvas, animation.movingPiece, x, y, cell,
+                alpha = 1f - blend, scale = 1f - blend * 0.10f
+            )
+            drawPieceGlyph(
+                canvas, promoted, toX, toY - lift * 0.18f, cell,
+                alpha = blend, scale = 0.82f + blend * 0.18f
+            )
+        } else {
+            val movingScale = 1f + sin(progress * Math.PI).toFloat() * 0.025f
+            drawPieceGlyph(canvas, animation.movingPiece, x, y, cell, 1f, movingScale)
+        }
+
+        val rookPiece = animation.rookPiece
+        val rookFrom = animation.rookFrom
+        val rookTo = animation.rookTo
+        if (rookPiece != null && rookFrom != null && rookTo != null) {
+            val (rx1, ry1) = squareCenter(rookFrom, left, top, cell)
+            val (rx2, ry2) = squareCenter(rookTo, left, top, cell)
+            val rookX = rx1 + (rx2 - rx1) * progress
+            val rookY = ry1 + (ry2 - ry1) * progress - lift * 0.65f
+            drawPieceGlyph(canvas, rookPiece, rookX, rookY, cell)
+        }
+    }
+
+    private fun squareCenter(
+        square: Square,
+        left: Float,
+        top: Float,
+        cell: Float
+    ): Pair<Float, Float> {
+        val index = square.ordinal
+        val file = index % 8
+        val row = 7 - index / 8
+        return Pair(left + (file + 0.5f) * cell, top + (row + 0.5f) * cell)
+    }
+
+    private fun drawPieceGlyph(
+        canvas: Canvas,
+        piece: Piece,
+        centerX: Float,
+        centerY: Float,
+        cell: Float,
+        alpha: Float = 1f,
+        scale: Float = 1f
+    ) {
+        if (alpha <= 0f || piece == Piece.NONE) return
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = cell * 0.76f * scale
+        paint.typeface = Typeface.create("serif", Typeface.NORMAL)
+        paint.style = Paint.Style.FILL
+        paint.color = if (piece.getPieceSide() == Side.WHITE) {
+            Color.rgb(250, 250, 246)
+        } else {
+            Color.rgb(27, 35, 36)
+        }
+        paint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
+        val centerYAdjusted = centerY - (paint.ascent() + paint.descent()) / 2f
+        canvas.drawText(piece.fanSymbol, centerX, centerYAdjusted, paint)
+
+        if (piece.getPieceSide() == Side.WHITE) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = cell * 0.018f
+            paint.color = Color.rgb(54, 61, 58)
+            paint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
+            canvas.drawText(piece.fanSymbol, centerX, centerYAdjusted, paint)
+        }
+        paint.style = Paint.Style.FILL
+        paint.alpha = 255
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (activeAnimation != null) return true
         if (event.action == MotionEvent.ACTION_UP) {
             val size = min(width.toFloat(), height.toFloat())
             val left = (width - size) / 2f
@@ -959,6 +1213,11 @@ private class ChessBoardView(
             return true
         }
         return true
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelAnimation()
+        super.onDetachedFromWindow()
     }
 
     override fun performClick(): Boolean {
