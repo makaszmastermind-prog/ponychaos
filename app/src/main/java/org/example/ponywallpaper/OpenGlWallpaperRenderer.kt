@@ -354,9 +354,14 @@ internal class OpenGlWallpaperRenderer(
         maximumTextureSize = maxTextureSize[0].coerceAtLeast(2048)
         Log.i(TAG, "Maximum GL texture size: $maximumTextureSize")
 
-        if (!EGL14.eglSwapInterval(eglDisplay, 1)) {
-            Log.w(TAG, "eglSwapInterval(1) was rejected: " + EGL14.eglGetError())
+        // Diagnostic: do not pace the producer at EGL level. The wallpaper
+        // frame scheduler already runs at the target refresh interval; an extra
+        // EGL vsync wait can add another missed refresh on software renderers.
+        val swapInterval = 0
+        if (!EGL14.eglSwapInterval(eglDisplay, swapInterval)) {
+            Log.w(TAG, "eglSwapInterval($swapInterval) was rejected: " + EGL14.eglGetError())
         }
+        Log.i(TAG, "EGL swap interval: $swapInterval")
 
         surfaceWidth = max(surfaceWidth, 1)
         surfaceHeight = max(surfaceHeight, 1)
