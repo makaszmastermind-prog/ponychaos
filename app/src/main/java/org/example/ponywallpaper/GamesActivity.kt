@@ -1,5 +1,8 @@
 package org.example.ponywallpaper
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Canvas
@@ -12,6 +15,8 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.widget.CheckBox
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -19,6 +24,7 @@ import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.random.Random
+import java.util.concurrent.Executors
 
 /** Small offline arcade included in Pony Chaos. It does not interact with the wallpaper renderer. */
 class GamesActivity : Activity() {
@@ -134,28 +140,57 @@ class GamesActivity : Activity() {
     }
 
     private fun showMinesweeper() {
-        val page = createGamePage("Сапёр", "Поле 9 × 9, десять мин. Первое открытие всегда безопасное.")
-        val status = makeText("Открой все безопасные клетки. Удерживай клетку, чтобы поставить флажок.", 14f, ink).apply {
+        val page = createGamePage("Сапёр", "Выбери размер поля и сложность. Первое открытие всегда безопасное.")
+        val presets = listOf(
+            MinePreset("Лёгкий", 9, 10),
+            MinePreset("Средний", 12, 20),
+            MinePreset("Сложный", 16, 40)
+        )
+        var selectedPreset = presets[0]
+        var state = MineState(selectedPreset.size, selectedPreset.mineCount)
+        val status = makeText(state.statusText(), 14f, ink).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(2), dp(8), dp(2), dp(12))
+            setPadding(dp(2), dp(8), dp(2), dp(10))
         }
         page.addView(status, matchWrap())
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        page.addView(grid, matchWrap())
 
-        var state = MineState()
+        val presetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val presetButtons = mutableListOf<TextView>()
+        fun updatePresetButtons() {
+            presets.forEachIndexed { index, preset ->
+                val selected = preset == selectedPreset
+                presetButtons[index].background = roundedBackground(
+                    if (selected) accent else Color.WHITE, dp(10).toFloat()
+                )
+                presetButtons[index].setTextColor(if (selected) Color.WHITE else ink)
+            }
+        }
+
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun render() {
             grid.removeAllViews()
-            for (r in 0 until 9) {
+            val cellSize = when {
+                state.size <= 9 -> 32
+                state.size <= 12 -> 25
+                else -> 19
+            }
+            val cellTextSize = when {
+                state.size <= 9 -> 17f
+                state.size <= 12 -> 14f
+                else -> 11f
+            }
+            for (r in 0 until state.size) {
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                for (c in 0 until 9) {
+                for (c in 0 until state.size) {
                     val isRevealed = state.revealed[r][c]
                     val isFlagged = state.flagged[r][c]
                     val cell = TextView(this).apply {
                         gravity = Gravity.CENTER
-                        textSize = 17f
+                        textSize = cellTextSize
                         setTypeface(typeface, android.graphics.Typeface.BOLD)
-                        minHeight = dp(34)
                         text = when {
                             isFlagged && !isRevealed -> "⚑"
                             !isRevealed -> ""
@@ -166,7 +201,7 @@ class GamesActivity : Activity() {
                         setTextColor(mineNumberColor(state.adjacent[r][c]))
                         background = roundedCell(
                             if (isRevealed) Color.rgb(218, 228, 232) else Color.rgb(195, 215, 222),
-                            dp(5).toFloat()
+                            dp(4).toFloat()
                         )
                         setOnClickListener {
                             if (!state.finished && !state.flagged[r][c]) {
@@ -189,7 +224,7 @@ class GamesActivity : Activity() {
                             true
                         }
                     }
-                    row.addView(cell, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+                    row.addView(cell, LinearLayout.LayoutParams(0, dp(cellSize), 1f).apply {
                         leftMargin = dp(1)
                         rightMargin = dp(1)
                         topMargin = dp(1)
@@ -199,13 +234,36 @@ class GamesActivity : Activity() {
                 grid.addView(row, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             }
         }
+
+        presets.forEachIndexed { index, preset ->
+            val option = actionButton(preset.label) {
+                selectedPreset = preset
+                state = MineState(preset.size, preset.mineCount)
+                status.text = state.statusText()
+                updatePresetButtons()
+                render()
+            }
+            presetButtons.add(option)
+            presetRow.addView(option, LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+                leftMargin = dp(3)
+                rightMargin = dp(3)
+            })
+        }
+        page.addView(makeText("Размер поля и количество мин", 13f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(4))
+        }, matchWrap())
+        page.addView(presetRow, matchWrap())
+        updatePresetButtons()
+        page.addView(grid, matchWrap())
         render()
+
         page.addView(actionButton("Новая игра") {
-            state = MineState()
-            status.text = "Открой все безопасные клетки. Удерживай клетку, чтобы поставить флажок."
+            state = MineState(selectedPreset.size, selectedPreset.mineCount)
+            status.text = state.statusText()
             render()
         }, matchWrap().apply { topMargin = dp(14) })
-        page.addView(makeText("После проигрыша все мины будут показаны. Флажки можно снимать повторным удержанием.", 13f, muted).apply {
+        page.addView(makeText("Удерживай клетку, чтобы поставить или снять флажок. После проигрыша все мины будут показаны.", 13f, muted).apply {
             gravity = Gravity.CENTER
             setPadding(dp(4), dp(10), dp(4), dp(14))
         }, matchWrap())
@@ -496,33 +554,41 @@ class GamesActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
-    private class MineState {
-        val mines = Array(9) { BooleanArray(9) }
-        val revealed = Array(9) { BooleanArray(9) }
-        val flagged = Array(9) { BooleanArray(9) }
-        val adjacent = Array(9) { IntArray(9) }
+    private data class MinePreset(val label: String, val size: Int, val mineCount: Int)
+
+    private class MineState(val size: Int = 9, val mineCount: Int = 10) {
+        val mines = Array(size) { BooleanArray(size) }
+        val revealed = Array(size) { BooleanArray(size) }
+        val flagged = Array(size) { BooleanArray(size) }
+        val adjacent = Array(size) { IntArray(size) }
         var started = false
         var finished = false
         var won = false
 
+        init {
+            require(size >= 2 && mineCount in 1 until size * size)
+        }
+
         fun placeMines(safeRow: Int, safeCol: Int) {
             val candidates = mutableListOf<Pair<Int, Int>>()
-            for (r in 0 until 9) for (c in 0 until 9) {
+            for (r in 0 until size) for (c in 0 until size) {
                 if (r != safeRow || c != safeCol) candidates.add(r to c)
             }
             candidates.shuffle()
-            for ((r, c) in candidates.take(10)) mines[r][c] = true
-            for (r in 0 until 9) for (c in 0 until 9) {
+            for ((r, c) in candidates.take(mineCount)) mines[r][c] = true
+            for (r in 0 until size) for (c in 0 until size) {
                 adjacent[r][c] = neighbors(r, c).count { mines[it.first][it.second] }
             }
         }
 
         fun reveal(row: Int, col: Int) {
-            if (row !in 0..8 || col !in 0..8 || revealed[row][col] || flagged[row][col] || finished) return
+            if (row !in 0 until size || col !in 0 until size ||
+                revealed[row][col] || flagged[row][col] || finished
+            ) return
             revealed[row][col] = true
             if (mines[row][col]) {
                 finished = true
-                for (r in 0 until 9) for (c in 0 until 9) {
+                for (r in 0 until size) for (c in 0 until size) {
                     if (mines[r][c]) revealed[r][c] = true
                 }
                 return
@@ -535,7 +601,8 @@ class GamesActivity : Activity() {
         }
 
         fun checkWin() {
-            if (!finished && (0 until 9).sumOf { r -> revealed[r].count { it } } == 71) {
+            val safeCells = size * size - mineCount
+            if (!finished && (0 until size).sumOf { r -> revealed[r].count { it } } == safeCells) {
                 finished = true
                 won = true
             }
@@ -544,7 +611,7 @@ class GamesActivity : Activity() {
         fun statusText(): String = when {
             won -> "Победа! Все безопасные клетки открыты."
             finished -> "Бум! Это была мина. Начни новую игру."
-            else -> "Флажки: ${(0 until 9).sumOf { r -> flagged[r].count { it } }} / 10"
+            else -> "Мины: $mineCount · Флажки: \${(0 until size).sumOf { r -> flagged[r].count { it } }}"
         }
 
         private fun neighbors(row: Int, col: Int): List<Pair<Int, Int>> {
@@ -553,11 +620,12 @@ class GamesActivity : Activity() {
                 if (dr == 0 && dc == 0) continue
                 val r = row + dr
                 val c = col + dc
-                if (r in 0..8 && c in 0..8) result.add(r to c)
+                if (r in 0 until size && c in 0 until size) result.add(r to c)
             }
             return result
         }
     }
+
 }
 
 private class Game2048View(
