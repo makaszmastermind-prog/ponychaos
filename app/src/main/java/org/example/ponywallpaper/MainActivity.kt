@@ -1209,9 +1209,9 @@ class MainActivity : Activity() {
         statsView.text = "Режим: $mode\n" +
             "Частота экрана: ${if (refreshRate > 0f) formatNumber(refreshRate) + " Гц" else "—"}\n" +
             "FPS цикла: ${if (fps >= 0f) formatNumber(fps) else "—"}\n" +
-            "Canvas: $canvasMode · активных пони: $activePonies\n" +
+            "Рендерер: $canvasMode · активных пони: $activePonies\n" +
             "Среднее время кадра: ${if (renderMs >= 0f) formatNumber(renderMs) + " мс" else "—"}\n" +
-            "Canvas ожидание / сцена / публикация: " +
+            "Ожидание / отрисовка / передача кадра: " +
             "${formatOptionalMs(lockMs)} / ${formatOptionalMs(sceneMs)} / ${formatOptionalMs(postMs)}\n" +
             "Состав сцены — фон / снег / пони / эффекты: " +
             "${formatOptionalMs(backgroundMs)} / ${formatOptionalMs(snowMs)} / " +
