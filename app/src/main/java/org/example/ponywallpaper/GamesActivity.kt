@@ -1077,6 +1077,7 @@ private class CheckersBoardView(
     private var selected: Pair<Int, Int>? = null
     private var mustContinue = false
     private var gameFinished = false
+    private val positionOccurrences = mutableMapOf<String, Int>()
     @Volatile private var mandatoryCapture = true
     @Volatile private var menCaptureBackward = true
     @Volatile private var flyingKings = true
@@ -1119,6 +1120,8 @@ private class CheckersBoardView(
         selected = null
         mustContinue = false
         gameFinished = false
+        positionOccurrences.clear()
+        recordPosition()
         setStatus("Твой ход — светлые")
         invalidate()
     }
@@ -1366,6 +1369,9 @@ private class CheckersBoardView(
         if (winner != 0) {
             gameFinished = true
             setStatus("Победили " + sideName(winner).lowercase() + "!")
+        } else if (recordPosition()) {
+            gameFinished = true
+            setStatus("Ничья — позиция повторилась трижды.")
         } else if (vsComputer && turn == 2) {
             setStatus("Компьютер думает…")
             scheduleComputerMove()
@@ -1490,6 +1496,29 @@ private class CheckersBoardView(
             }
             return best
         }
+    }
+
+    private fun recordPosition(): Boolean {
+        val key = buildString {
+            for (row in 0..7) for (col in 0..7) {
+                val piece = board[row][col]
+                append(
+                    when {
+                        piece == null -> '.'
+                        piece.side == 1 && piece.king -> 'W'
+                        piece.side == 1 -> 'w'
+                        piece.king -> 'B'
+                        else -> 'b'
+                    }
+                )
+            }
+            append(':').append(turn)
+            append(':').append(mustContinue)
+            if (mustContinue) append(':').append(selected?.first).append(',').append(selected?.second)
+        }
+        val count = (positionOccurrences[key] ?: 0) + 1
+        positionOccurrences[key] = count
+        return count >= 3
     }
 
     private fun evaluate(position: Array<Array<Piece?>>): Int {
