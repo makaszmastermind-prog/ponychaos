@@ -7,6 +7,7 @@ on:
       - fix/miui-wallpaper-process
       - experiment/opengles-wallpaper
       - experimental/opengles-1.0.42
+      - stable/opengles-1.0.44
     paths-ignore:
       - PROJECT_STATUS.txt
   workflow_dispatch:
