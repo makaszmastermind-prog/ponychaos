@@ -39,33 +39,20 @@ import kotlin.random.Random
 import org.json.JSONObject
 
 /**
- * Pony Chaos 1.0.3 - user-selected photo backgrounds and configurable touch fireworks and settings polish update based on the 0.3.2.1 stable renderer.
+ * Pony Chaos live wallpaper service.
  *
- * Responsive update:
- * - Recalculates the complete scene from the actual wallpaper surface size and density.
- * - Supports portrait, landscape, different aspect ratios and different screen densities.
- * - Preserves the active pony set and GIF time offsets when the surface is resized/rotated.
- * - Adapts the background art height and pony spacing to the available dp dimensions.
- * - Handles launcher page offsets as a subtle parallax input.
+ * OpenGL ES is the primary hardware-accelerated renderer and draws on its
+ * dedicated EGL thread. Software Canvas is retained only as an emergency
+ * fallback when EGL initialization or OpenGL rendering fails.
  *
- * Inherited rendering features:
- * - Predecoded sprite frames are cropped at their native dimensions, then enlarged
- *   with integer nearest-neighbour scaling to keep the original pixel grid sharp.
- *   GIFs without a cache use a native-size ARGB fallback bitmap.
- * - Frames are scheduled by the Handler-based absolute-deadline loop used in 0.3.1.
- *   This keeps animation callbacks reliable on wallpaper surfaces across launchers.
- * - Bundled GIFs are predecoded into compact horizontal PNG strips, avoiding GIF
- *   compositing on each frame while retaining the original frame durations.
- * - Hardware Canvas is preferred where supported, with a software Canvas fallback.
- * - Diagnostics separate Canvas lock wait, scene drawing and frame posting time.
- * - Ponies are reselected when the wallpaper becomes visible again and on
- *   ACTION_USER_PRESENT (screen unlock), with a short debounce to avoid a
- *   duplicate reroll when both events arrive together.
- * - The selected set is guaranteed to differ by at least one character whenever
- *   the collection contains more characters than currently fit on screen.
- * - Background scrolling, pony size, pony animation speed and background scale are user-adjustable.
- * - Reverses the horizontal direction of the panorama and all snowdrift layers.
- * - Removes the temporary diagnostic overlay from the wallpaper surface.
+ * The scene adapts to the actual wallpaper surface size, density and aspect
+ * ratio, preserves pony animation phases across surface changes, and supports
+ * launcher parallax, configurable backgrounds, snow and touch fireworks.
+ *
+ * Pony frames are predecoded into horizontal PNG sprite sheets so normal
+ * rendering can upload and draw cached frame regions without per-frame GIF
+ * compositing. The active pony set is refreshed when the wallpaper becomes
+ * visible again and after screen unlock, with a short debounce.
  */
 class PonyWallpaperService : WallpaperService() {
 
@@ -175,9 +162,6 @@ class PonyWallpaperService : WallpaperService() {
         private var nextFrameDeadlineUptimeMs = 0L
         private var diagnosticFrameProbeCount = 0
         private var targetRefreshRateHz = 60f
-        // MIUI diagnostic A/B test: bypass HardwareCanvas/GrContext; keep Handler cadence unchanged.
-        private var preferHardwareCanvas = false
-        private var hardwareCanvasWarningLogged = false
         // This timestamp is deliberately not reset on a size/orientation change.
         private val animationStartTime = SystemClock.elapsedRealtime()
         private var sceneLayout: ResponsiveSceneLayout? = null
@@ -871,7 +855,7 @@ class PonyWallpaperService : WallpaperService() {
             Log.i(
                 TAG,
                 "DIAG $event: surfaceValid=$surfaceValid surfaceReady=$surfaceReady " +
-                    "visible=$wallpaperVisible preview=$isPreview hardwareCanvas=$preferHardwareCanvas " +
+                    "visible=$wallpaperVisible preview=$isPreview openGlFailed=$openGlFailed " +
                     "thread=${Thread.currentThread().name}"
             )
         }
@@ -902,10 +886,8 @@ class PonyWallpaperService : WallpaperService() {
             logSurfaceState("onSurfaceChanged-entry", holder)
             surfaceReady = width > 0 && height > 0
             if (surfaceReady) {
-                // The experimental branch uses EGL/OpenGL ES. Software Canvas remains
-                // the automatic fallback if EGL initialization or rendering fails.
-                preferHardwareCanvas = false
-                hardwareCanvasWarningLogged = false
+                // OpenGL ES is the primary renderer; software Canvas is only
+                // used if EGL initialization or rendering fails.
                 if (!openGlFailed) {
                     openGlRenderer.attachSurface(holder.surface, width, height)
                     openGlRenderer.setVisible(shouldRender())
@@ -1760,22 +1742,7 @@ class PonyWallpaperService : WallpaperService() {
 
             val lockStartedNs = SystemClock.elapsedRealtimeNanos()
             val canvas = try {
-                if (preferHardwareCanvas) {
-                    try {
-                        // Hardware-accelerated drawing moves bitmap/path work off the CPU
-                        // rasterizer on devices where the wallpaper surface supports it.
-                        surfaceHolder.lockHardwareCanvas()
-                    } catch (hardwareError: RuntimeException) {
-                        preferHardwareCanvas = false
-                        if (!hardwareCanvasWarningLogged) {
-                            Log.w(TAG, "Hardware canvas unavailable; using software canvas", hardwareError)
-                            hardwareCanvasWarningLogged = true
-                        }
-                        surfaceHolder.lockCanvas()
-                    }
-                } else {
-                    surfaceHolder.lockCanvas()
-                }
+                surfaceHolder.lockCanvas()
             } catch (error: RuntimeException) {
                 Log.e(TAG, "lockCanvas failed", error)
                 null
