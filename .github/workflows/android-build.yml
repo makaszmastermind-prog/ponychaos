@@ -102,6 +102,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Pony-Chaos-v${{ steps.app_version.outputs.version_name }}-source
-          path: pony-chaos-${{ steps.app_version.outputs.version_name }}-project.zip
+          path: Pony-Chaos-v${{ steps.app_version.outputs.version_name }}-source.zip
           if-no-files-found: error
           retention-days: 14
