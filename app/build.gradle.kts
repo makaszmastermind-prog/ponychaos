@@ -11,8 +11,8 @@ android {
         applicationId = "org.example.ponywallpaper"
         minSdk = 28
         targetSdk = 35
-        versionCode = 58
-        versionName = "1.0.42"
+        versionCode = 60
+        versionName = "1.0.43-OpenGLES"
 
     }
 
