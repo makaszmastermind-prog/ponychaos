@@ -161,8 +161,8 @@ class PonyWallpaperService : WallpaperService() {
         private var nextFrameDeadlineUptimeMs = 0L
         private var diagnosticFrameProbeCount = 0
         private var targetRefreshRateHz = 60f
-        // MIUI diagnostic A/B test: bypass HardwareCanvas/GrContext; keep Handler cadence unchanged.
-        private var preferHardwareCanvas = false
+        // Use the original hardware-accelerated Canvas path on Android O+.
+        private var preferHardwareCanvas = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
         private var hardwareCanvasWarningLogged = false
         // This timestamp is deliberately not reset on a size/orientation change.
         private val animationStartTime = SystemClock.elapsedRealtime()
@@ -886,8 +886,8 @@ class PonyWallpaperService : WallpaperService() {
             logSurfaceState("onSurfaceChanged-entry", holder)
             surfaceReady = width > 0 && height > 0
             if (surfaceReady) {
-                // Keep software Canvas selected for the MIUI invalid-GrContext test.
-                preferHardwareCanvas = false
+                // Restore the original Hardware Canvas path on supported Android versions.
+                preferHardwareCanvas = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 hardwareCanvasWarningLogged = false
                 refreshFrameRateHint(holder)
                 val newLayout = calculateSceneLayout(width.toFloat(), height.toFloat())
