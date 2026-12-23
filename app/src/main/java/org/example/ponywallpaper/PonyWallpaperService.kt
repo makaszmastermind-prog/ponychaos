@@ -292,6 +292,7 @@ class PonyWallpaperService : WallpaperService() {
         private var panoramaCacheWidth = 0
         private var panoramaCacheHeight = 0
         private var panoramaCacheUnavailable = false
+        private var openGlPanoramaFallbackLogged = false
         private val panoramaBlitPaint = Paint()
         // Reused rectangles for viewport-only blits from the mirrored panorama pair.
         private val panoramaPairSourceRect = Rect()
@@ -1483,7 +1484,21 @@ class PonyWallpaperService : WallpaperService() {
                         )
                     )
                 } else {
-                    val panorama = ensurePanoramaCache(bitmap, layout)
+                    val panoramaCandidate = ensurePanoramaCache(bitmap, layout)
+                    val maxTextureSize = openGlRenderer.maximumTextureSize
+                    val panorama = panoramaCandidate?.takeIf {
+                        it.width <= maxTextureSize && it.height <= maxTextureSize
+                    }
+                    if (panoramaCandidate != null && panorama == null &&
+                        !openGlPanoramaFallbackLogged
+                    ) {
+                        Log.w(
+                            TAG,
+                            "OpenGL panorama pair ${panoramaCandidate.width}x${panoramaCandidate.height} " +
+                                "exceeds max texture size ${maxTextureSize}; using source bitmap tiles"
+                        )
+                        openGlPanoramaFallbackLogged = true
+                    }
                     val visibleBottom = backgroundVisibleBottomPx.coerceIn(1, bitmap.height)
                     val artTop = backgroundArtTop(bitmap)
                     val artHeight = (visibleBottom - artTop).coerceAtLeast(1)

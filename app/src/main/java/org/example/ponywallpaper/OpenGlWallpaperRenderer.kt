@@ -117,6 +117,10 @@ internal class OpenGlWallpaperRenderer(
         private set
 
     @Volatile
+    var maximumTextureSize: Int = 2048
+        private set
+
+    @Volatile
     private var closed = false
 
     @Volatile
@@ -344,6 +348,11 @@ internal class OpenGlWallpaperRenderer(
         ) {
             throw eglError("eglMakeCurrent")
         }
+
+        val maxTextureSize = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTextureSize, 0)
+        maximumTextureSize = maxTextureSize[0].coerceAtLeast(2048)
+        Log.i(TAG, "Maximum GL texture size: $maximumTextureSize")
 
         if (!EGL14.eglSwapInterval(eglDisplay, 1)) {
             Log.w(TAG, "eglSwapInterval(1) was rejected: " + EGL14.eglGetError())
@@ -687,6 +696,11 @@ internal class OpenGlWallpaperRenderer(
     }
 
     private fun textureFor(bitmap: Bitmap, nearest: Boolean): Int {
+        if (bitmap.width > maximumTextureSize || bitmap.height > maximumTextureSize) {
+            throw IllegalStateException(
+                "Bitmap texture ${bitmap.width}x${bitmap.height} exceeds GL_MAX_TEXTURE_SIZE=$maximumTextureSize"
+            )
+        }
         val cached = textures[bitmap]
         if (cached != null) {
             cached.lastUsedFrame = frameNumber
