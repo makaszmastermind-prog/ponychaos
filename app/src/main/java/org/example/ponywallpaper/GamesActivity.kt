@@ -271,7 +271,7 @@ class GamesActivity : Activity() {
     }
 
     private fun showCheckers() {
-        val page = createGamePage("Шашки", "Выбери режим и попробуй обыграть компьютер. Взятие обязательно.")
+        val page = createGamePage("Шашки", "Выбери режим и настрой правила перед началом партии.")
         var vsComputer = true
         val status = makeText("Ход светлых", 16f, ink).apply {
             gravity = Gravity.CENTER
@@ -291,10 +291,48 @@ class GamesActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             dp(350)
         ))
+
+        page.addView(makeText("Правила партии", 14f, ink).apply {
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(10), 0, dp(2))
+        }, matchWrap())
+        val mandatoryCapture = CheckBox(this).apply {
+            text = "Обязательное взятие"
+            isChecked = true
+            setTextColor(ink)
+        }
+        val menCaptureBackward = CheckBox(this).apply {
+            text = "Простая шашка может бить назад"
+            isChecked = true
+            setTextColor(ink)
+        }
+        val flyingKings = CheckBox(this).apply {
+            text = "Дальнобойная дамка"
+            isChecked = true
+            setTextColor(ink)
+        }
+        page.addView(mandatoryCapture, matchWrap())
+        page.addView(menCaptureBackward, matchWrap())
+        page.addView(flyingKings, matchWrap())
+        val applyRules = {
+            board.setRules(
+                mandatoryCapture.isChecked,
+                menCaptureBackward.isChecked,
+                flyingKings.isChecked
+            )
+        }
+        mandatoryCapture.setOnCheckedChangeListener { _, _ -> applyRules() }
+        menCaptureBackward.setOnCheckedChangeListener { _, _ -> applyRules() }
+        flyingKings.setOnCheckedChangeListener { _, _ -> applyRules() }
+
         page.addView(actionButton("Новая партия") { board.newGame() }, matchWrap().apply {
             topMargin = dp(12)
         })
-        page.addView(makeText("Шашки ходят вперёд, дамки — по диагонали на любое свободное расстояние. При взятии нужно продолжать серию. Компьютер планирует несколько ходов вперёд.", 13f, muted).apply {
+        page.addView(makeText(
+            "Шашки ходят вперёд. Настройки меняют обязательность взятия, направление взятия простой шашкой и дальность хода дамки. Если после взятия есть продолжение, серия завершается только после последнего взятия.",
+            13f, muted
+        ).apply {
             gravity = Gravity.CENTER
             setPadding(dp(4), dp(10), dp(4), dp(12))
         }, matchWrap())
