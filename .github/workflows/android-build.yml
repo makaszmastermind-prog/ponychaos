@@ -6,6 +6,7 @@ on:
       - feature/1.0.12-games
       - fix/miui-wallpaper-process
       - experiment/opengles-wallpaper
+      - experimental/opengles-1.0.42
     paths-ignore:
       - PROJECT_STATUS.txt
   workflow_dispatch:
@@ -22,6 +23,14 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      - name: Checkout pony asset bundle
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository }}
+          ref: staging/new-pony-assets
+          path: incoming-pony-assets
+          fetch-depth: 1
 
       - name: Read app version
         id: app_version
@@ -41,15 +50,73 @@ jobs:
       - name: Install Pillow
         run: python -m pip install --disable-pip-version-check Pillow
 
+      - name: Import and validate pony GIFs 135-165
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import zipfile
+
+          archive = Path("incoming-pony-assets/tools/Архив ZIP - WinRAR.zip")
+          if not archive.is_file():
+              raise SystemExit(f"Asset archive not found: {archive}")
+
+          wanted = {f"{number}.gif" for number in range(135, 166)}
+          target = Path("app/src/main/assets/ponies")
+          target.mkdir(parents=True, exist_ok=True)
+
+          with zipfile.ZipFile(archive) as bundle:
+              bad_member = bundle.testzip()
+              if bad_member:
+                  raise SystemExit(f"Corrupt ZIP member: {bad_member}")
+
+              gif_members = [
+                  info for info in bundle.infolist()
+                  if not info.is_dir() and info.filename.lower().endswith(".gif")
+              ]
+              if len(gif_members) != 165:
+                  raise SystemExit(f"Expected 165 GIFs in archive, found {len(gif_members)}")
+
+              existing_in_archive = {
+                  PurePosixPath(info.filename).name for info in gif_members
+              }
+              missing_from_archive = wanted - existing_in_archive
+              if missing_from_archive:
+                  raise SystemExit(
+                      "Archive is missing: " + ", ".join(sorted(missing_from_archive))
+                  )
+
+              for info in gif_members:
+                  name = PurePosixPath(info.filename).name
+                  if name not in wanted:
+                      continue
+                  data = bundle.read(info)
+                  if not (data.startswith(b"GIF87a") or data.startswith(b"GIF89a")):
+                      raise SystemExit(f"Invalid GIF signature: {name}")
+                  destination = target / name
+                  if destination.exists():
+                      if destination.read_bytes() != data:
+                          raise SystemExit(f"Refusing to overwrite different file: {destination}")
+                  else:
+                      destination.write_bytes(data)
+                  print(f"Imported {name} ({len(data)} bytes)")
+
+          final_gifs = list(target.glob("*.gif"))
+          if len(final_gifs) != 165:
+              raise SystemExit(f"Expected 165 GIFs after import, found {len(final_gifs)}")
+          if not wanted.issubset({path.name for path in final_gifs}):
+              raise SystemExit("One or more GIFs 135-165 are missing after import")
+          print("Validated 165 pony GIFs; added only 135.gif through 165.gif.")
+          PY
+
       - name: Generate PNG sprite sheets and animation metadata
         run: python tools/build_pony_sheets.py
 
       - name: Commit generated pony cache to feature branch
         run: |
-          if [ -n "$(git status --porcelain -- app/src/main/assets/ponies_cache)" ]; then
+          if [ -n "$(git status --porcelain -- app/src/main/assets/ponies app/src/main/assets/ponies_cache)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add app/src/main/assets/ponies_cache
+            git add app/src/main/assets/ponies app/src/main/assets/ponies_cache
             git commit -m "Generate sprite sheets for Pony Chaos ${{ steps.app_version.outputs.version_name }}"
             git fetch origin "$GITHUB_REF_NAME"
             git rebase "origin/$GITHUB_REF_NAME"
