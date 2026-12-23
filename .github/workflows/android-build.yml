@@ -14,8 +14,8 @@ permissions:
   contents: write
 
 jobs:
-  debug-apk:
-    name: Generate pony cache and build debug APK
+  versioned-apk:
+    name: Generate pony cache and build versioned APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -78,24 +78,30 @@ jobs:
           gradle-version: "8.13"
           cache-provider: basic
 
-      - name: Build debug APK
+      - name: Build test APK
         run: gradle --no-daemon clean assembleDebug
 
-      - name: Upload debug APK
+      - name: Prepare versioned APK filename
+        run: |
+          APK_NAME="Pony-Chaos-v${{ steps.app_version.outputs.version_name }}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/$APK_NAME"
+          echo "APK prepared: $APK_NAME"
+
+      - name: Upload versioned APK
         uses: actions/upload-artifact@v4
         with:
-          name: pony-chaos-${{ steps.app_version.outputs.version_name }}-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Pony-Chaos-v${{ steps.app_version.outputs.version_name }}
+          path: app/build/outputs/apk/debug/Pony-Chaos-v${{ steps.app_version.outputs.version_name }}.apk
           if-no-files-found: error
           retention-days: 14
 
       - name: Archive complete Android project
-        run: git archive --format=zip --output pony-chaos-${{ steps.app_version.outputs.version_name }}-project.zip HEAD
+        run: git archive --format=zip --output Pony-Chaos-v${{ steps.app_version.outputs.version_name }}-source.zip HEAD
 
       - name: Upload complete project ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: pony-chaos-${{ steps.app_version.outputs.version_name }}-project
+          name: Pony-Chaos-v${{ steps.app_version.outputs.version_name }}-source
           path: pony-chaos-${{ steps.app_version.outputs.version_name }}-project.zip
           if-no-files-found: error
           retention-days: 14
