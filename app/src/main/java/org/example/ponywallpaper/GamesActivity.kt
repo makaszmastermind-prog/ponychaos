@@ -649,7 +649,7 @@ class GamesActivity : Activity() {
         fun statusText(): String = when {
             won -> "Победа! Все безопасные клетки открыты."
             finished -> "Бум! Это была мина. Начни новую игру."
-            else -> "Мины: $mineCount · Флажки: \${(0 until size).sumOf { r -> flagged[r].count { it } }}"
+            else -> "Мины: $mineCount · Флажки: ${(0 until size).sumOf { r -> flagged[r].count { it } }}"
         }
 
         private fun neighbors(row: Int, col: Int): List<Pair<Int, Int>> {
@@ -1036,22 +1036,49 @@ private class CheckersBoardView(
         val toCol: Int,
         val captured: Pair<Int, Int>? = null
     )
+    private data class ActiveMove(
+        val move: Move,
+        val piece: Piece,
+        val capturedPiece: Piece?,
+        val becameKing: Boolean,
+        var progress: Float = 0f
+    )
 
     private val board = Array(8) { arrayOfNulls<Piece>(8) }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val aiHandler = Handler(Looper.getMainLooper())
+    private val aiExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "PonyChaos-Checkers-AI").apply { isDaemon = true }
+    }
     private var aiRunnable: Runnable? = null
+    private var aiGeneration = 0
+    private var aiThinking = false
+    private var moveAnimationGeneration = 0
+    private var moveAnimator: ValueAnimator? = null
+    private var activeAnimation: ActiveMove? = null
+    private var moveAnimating = false
     private var turn = 1
     private var selected: Pair<Int, Int>? = null
     private var mustContinue = false
     private var gameFinished = false
+    @Volatile private var mandatoryCapture = true
+    @Volatile private var menCaptureBackward = true
+    @Volatile private var flyingKings = true
 
-    init { newGame() }
+    init {
+        newGame()
+    }
+
+    fun setRules(requireCapture: Boolean, allowBackwardCapture: Boolean, useFlyingKings: Boolean) {
+        mandatoryCapture = requireCapture
+        menCaptureBackward = allowBackwardCapture
+        flyingKings = useFlyingKings
+        newGame()
+    }
 
     fun setVsComputer(enabled: Boolean) {
         vsComputer = enabled
-        aiRunnable?.let(aiHandler::removeCallbacks)
-        aiRunnable = null
+        invalidatePendingComputerMove()
         if (gameFinished) return
         setStatus(when {
             vsComputer && turn == 2 -> "Компьютер думает…"
@@ -1063,8 +1090,12 @@ private class CheckersBoardView(
     }
 
     fun newGame() {
-        aiRunnable?.let(aiHandler::removeCallbacks)
-        aiRunnable = null
+        invalidatePendingComputerMove()
+        moveAnimationGeneration++
+        moveAnimator?.cancel()
+        moveAnimator = null
+        activeAnimation = null
+        moveAnimating = false
         for (r in 0..7) for (c in 0..7) board[r][c] = null
         for (r in 0..2) for (c in 0..7) if ((r + c) % 2 == 1) board[r][c] = Piece(2)
         for (r in 5..7) for (c in 0..7) if ((r + c) % 2 == 1) board[r][c] = Piece(1)
@@ -1076,9 +1107,25 @@ private class CheckersBoardView(
         invalidate()
     }
 
-    override fun onDetachedFromWindow() {
+    private fun invalidatePendingComputerMove() {
+        aiGeneration++
         aiRunnable?.let(aiHandler::removeCallbacks)
         aiRunnable = null
+        aiThinking = false
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (vsComputer && turn == 2 && !gameFinished && !moveAnimating) {
+            scheduleComputerMove()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        invalidatePendingComputerMove()
+        // Finish a logical move if its visual animation is interrupted by navigation.
+        moveAnimator?.cancel()
+        moveAnimator = null
         super.onDetachedFromWindow()
     }
 
@@ -1088,9 +1135,12 @@ private class CheckersBoardView(
         val left = (width - side) / 2f
         val top = (height - side) / 2f
         val cell = side / 8f
+        val animation = activeAnimation
+
         for (r in 0..7) for (c in 0..7) {
             val x = left + c * cell
             val y = top + r * cell
+            paint.alpha = 255
             paint.color = if ((r + c) % 2 == 0) Color.rgb(232, 221, 202) else Color.rgb(117, 83, 66)
             canvas.drawRect(x, y, x + cell, y + cell, paint)
             if (selected == (r to c)) {
@@ -1101,47 +1151,89 @@ private class CheckersBoardView(
                 paint.style = Paint.Style.FILL
             }
         }
+
         selected?.let { (r, c) ->
             for (move in legalMovesForPiece(board, turn, r, c)) {
                 val cx = left + (move.toCol + 0.5f) * cell
                 val cy = top + (move.toRow + 0.5f) * cell
+                paint.alpha = 255
                 paint.color = Color.argb(175, 115, 220, 165)
                 canvas.drawCircle(cx, cy, cell * 0.15f, paint)
             }
         }
+
         for (r in 0..7) for (c in 0..7) {
             val piece = board[r][c] ?: continue
+            if (animation != null && r == animation.move.toRow && c == animation.move.toCol) continue
             val cx = left + (c + 0.5f) * cell
             val cy = top + (r + 0.5f) * cell
-            val radius = cell * 0.36f
-            paint.color = if (piece.side == 1) Color.rgb(239, 230, 211) else Color.rgb(49, 54, 60)
-            canvas.drawCircle(cx, cy, radius, paint)
-            paint.color = if (piece.side == 1) Color.rgb(166, 145, 116) else Color.rgb(18, 22, 27)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = cell * 0.045f
-            canvas.drawCircle(cx, cy, radius * 0.82f, paint)
-            paint.style = Paint.Style.FILL
-            if (piece.king) {
-                paint.color = if (piece.side == 1) Color.rgb(145, 79, 35) else Color.rgb(245, 206, 93)
-                paint.textAlign = Paint.Align.CENTER
-                paint.textSize = cell * 0.43f
-                paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-                val baseline = cy - (paint.ascent() + paint.descent()) / 2f
-                canvas.drawText("Д", cx, baseline, paint)
-            }
+            drawPiece(canvas, piece, cx, cy, cell)
         }
-        if (vsComputer && turn == 2 && !gameFinished) {
-            paint.color = Color.argb(125, 22, 32, 40)
+
+        if (animation != null) {
+            val progress = animation.progress.coerceIn(0f, 1f)
+            val eased = progress * progress * (3f - 2f * progress)
+            animation.capturedPiece?.let { captured ->
+                val capture = animation.move.captured
+                if (capture != null) {
+                    val capturedX = left + (capture.second + 0.5f) * cell
+                    val capturedY = top + (capture.first + 0.5f) * cell
+                    drawPiece(canvas, captured, capturedX, capturedY, cell,
+                        ((1f - eased) * 255f).toInt().coerceIn(0, 255))
+                }
+            }
+            val fromX = left + (animation.move.fromCol + 0.5f) * cell
+            val fromY = top + (animation.move.fromRow + 0.5f) * cell
+            val toX = left + (animation.move.toCol + 0.5f) * cell
+            val toY = top + (animation.move.toRow + 0.5f) * cell
+            val currentX = fromX + (toX - fromX) * eased
+            val currentY = fromY + (toY - fromY) * eased
+            val showKing = animation.piece.king || (animation.becameKing && progress >= 0.72f)
+            drawPiece(canvas, animation.piece, currentX, currentY, cell, 255, showKing)
+        }
+
+        if (vsComputer && turn == 2 && !gameFinished && aiThinking && !moveAnimating) {
+            paint.alpha = 255
+            paint.color = Color.argb(110, 22, 32, 40)
             canvas.drawRect(left, top, left + side, top + side, paint)
             paint.color = Color.WHITE
             paint.textSize = 17f * resources.displayMetrics.density
             paint.textAlign = Paint.Align.CENTER
-            canvas.drawText("Ход компьютера…", width / 2f, top + side / 2f, paint)
+            canvas.drawText("Компьютер думает…", width / 2f, top + side / 2f, paint)
         }
     }
 
+    private fun drawPiece(
+        canvas: Canvas,
+        piece: Piece,
+        cx: Float,
+        cy: Float,
+        cell: Float,
+        alpha: Int = 255,
+        kingOverride: Boolean = piece.king
+    ) {
+        paint.alpha = alpha.coerceIn(0, 255)
+        val radius = cell * 0.36f
+        paint.color = if (piece.side == 1) Color.rgb(239, 230, 211) else Color.rgb(49, 54, 60)
+        canvas.drawCircle(cx, cy, radius, paint)
+        paint.color = if (piece.side == 1) Color.rgb(166, 145, 116) else Color.rgb(18, 22, 27)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = cell * 0.045f
+        canvas.drawCircle(cx, cy, radius * 0.82f, paint)
+        paint.style = Paint.Style.FILL
+        if (kingOverride) {
+            paint.color = if (piece.side == 1) Color.rgb(145, 79, 35) else Color.rgb(245, 206, 93)
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = cell * 0.43f
+            paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            val baseline = cy - (paint.ascent() + paint.descent()) / 2f
+            canvas.drawText("Д", cx, baseline, paint)
+        }
+        paint.alpha = 255
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (vsComputer && turn == 2) return true
+        if (moveAnimating || (vsComputer && turn == 2)) return true
         if (event.action == MotionEvent.ACTION_UP && !gameFinished) {
             val side = min(width.toFloat(), height.toFloat())
             val left = (width - side) / 2f
@@ -1185,11 +1277,55 @@ private class CheckersBoardView(
     }
 
     private fun executeMove(move: Move) {
+        if (moveAnimating) return
+        val movingPiece = board[move.fromRow][move.fromCol]?.let { Piece(it.side, it.king) } ?: return
+        val capturedPiece = move.captured?.let { (r, c) ->
+            board[r][c]?.let { Piece(it.side, it.king) }
+        }
+        val wasKing = movingPiece.king
         applyMove(board, move)
+        val becameKing = !wasKing && (board[move.toRow][move.toCol]?.king == true)
+        startMoveAnimation(move, movingPiece, capturedPiece, becameKing)
+    }
+
+    private fun startMoveAnimation(
+        move: Move,
+        movingPiece: Piece,
+        capturedPiece: Piece?,
+        becameKing: Boolean
+    ) {
+        moveAnimating = true
+        val token = ++moveAnimationGeneration
+        activeAnimation = ActiveMove(move, movingPiece, capturedPiece, becameKing)
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 205L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                if (token == moveAnimationGeneration) {
+                    activeAnimation?.progress = it.animatedValue as Float
+                    invalidate()
+                }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (token != moveAnimationGeneration) return
+                    moveAnimator = null
+                    activeAnimation = null
+                    moveAnimating = false
+                    invalidate()
+                    completeMove(move)
+                }
+            })
+        }
+        moveAnimator = animator
+        animator.start()
+    }
+
+    private fun completeMove(move: Move) {
         if (move.captured != null && captureMovesForPiece(board, move.toRow, move.toCol).isNotEmpty()) {
             selected = move.toRow to move.toCol
             mustContinue = true
-            setStatus(if (vsComputer && turn == 2) "Компьютер продолжает взятие…" else "${sideName(turn)}: продолжай взятие")
+            setStatus(sideName(turn) + ": продолжай взятие")
             invalidate()
             if (vsComputer && turn == 2) scheduleComputerMove()
             return
@@ -1205,7 +1341,7 @@ private class CheckersBoardView(
         }
         if (winner != 0) {
             gameFinished = true
-            setStatus("Победили ${sideName(winner).lowercase()}!")
+            setStatus("Победили " + sideName(winner).lowercase() + "!")
         } else if (vsComputer && turn == 2) {
             setStatus("Компьютер думает…")
             scheduleComputerMove()
@@ -1216,39 +1352,66 @@ private class CheckersBoardView(
     }
 
     private fun scheduleComputerMove() {
+        if (!vsComputer || turn != 2 || gameFinished || !isAttachedToWindow || moveAnimating) return
         aiRunnable?.let(aiHandler::removeCallbacks)
+        aiGeneration++
+        val request = aiGeneration
+        aiThinking = true
+        setStatus("Компьютер думает…")
+        invalidate()
+
         val task = Runnable {
-            if (!vsComputer || turn != 2 || gameFinished || !isAttachedToWindow) return@Runnable
-            val move = chooseComputerMove()
-            if (move == null) {
-                gameFinished = true
-                setStatus("Победа! У компьютера нет доступных ходов.")
-                invalidate()
-            } else {
-                selected = move.fromRow to move.fromCol
-                executeMove(move)
+            aiRunnable = null
+            if (request != aiGeneration || !vsComputer || turn != 2 || gameFinished || !isAttachedToWindow) {
+                aiThinking = false
+                return@Runnable
+            }
+            val position = copyBoard(board)
+            val forcedFrom = if (mustContinue) selected else null
+            aiExecutor.execute {
+                val chosenMove = try {
+                    chooseComputerMove(position, forcedFrom)
+                } catch (_: Exception) {
+                    null
+                }
+                aiHandler.post {
+                    if (request != aiGeneration) return@post
+                    aiThinking = false
+                    if (!isAttachedToWindow || !vsComputer || turn != 2 || gameFinished) {
+                        invalidate()
+                        return@post
+                    }
+                    if (chosenMove == null) {
+                        gameFinished = true
+                        setStatus("Победа! У компьютера нет доступных ходов.")
+                        invalidate()
+                    } else {
+                        selected = chosenMove.fromRow to chosenMove.fromCol
+                        executeMove(chosenMove)
+                    }
+                }
             }
         }
         aiRunnable = task
-        aiHandler.postDelayed(task, 420L)
+        aiHandler.postDelayed(task, 140L)
     }
 
-    private fun chooseComputerMove(): Move? {
-        val moves = if (mustContinue && selected != null) {
-            legalMovesForPiece(board, 2, selected!!.first, selected!!.second)
+    private fun chooseComputerMove(position: Array<Array<Piece?>>, forcedFrom: Pair<Int, Int>?): Move? {
+        val moves = if (forcedFrom != null) {
+            captureMovesForPiece(position, forcedFrom.first, forcedFrom.second)
         } else {
-            allMoves(board, 2)
+            allMoves(position, 2)
         }
         if (moves.isEmpty()) return null
         var bestMove: Move? = null
         var bestScore = Int.MIN_VALUE
         for (move in moves) {
-            val next = copyBoard(board)
+            val next = copyBoard(position)
             applyMove(next, move)
             val continuing = move.captured != null && captureMovesForPiece(next, move.toRow, move.toCol).isNotEmpty()
             val nextSide = if (continuing) 2 else 1
-            val forcedFrom = if (continuing) move.toRow to move.toCol else null
-            val score = search(next, nextSide, 3, Int.MIN_VALUE + 1, Int.MAX_VALUE - 1, 0, forcedFrom)
+            val forced = if (continuing) move.toRow to move.toCol else null
+            val score = search(next, nextSide, 3, Int.MIN_VALUE + 1, Int.MAX_VALUE - 1, 0, forced)
             if (score > bestScore) {
                 bestScore = score
                 bestMove = move
@@ -1281,10 +1444,10 @@ private class CheckersBoardView(
             for (move in moves) {
                 val next = copyBoard(position)
                 applyMove(next, move)
-                val samePlayerContinues = move.captured != null && captureMovesForPiece(next, move.toRow, move.toCol).isNotEmpty()
-                val nextSide = if (samePlayerContinues) sideToMove else 1
-                val nextForced = if (samePlayerContinues) move.toRow to move.toCol else null
-                best = maxOf(best, search(next, nextSide, depth - 1, alpha, beta, ply + 1, nextForced))
+                val continuing = move.captured != null && captureMovesForPiece(next, move.toRow, move.toCol).isNotEmpty()
+                val nextSide = if (continuing) sideToMove else 1
+                val forced = if (continuing) move.toRow to move.toCol else null
+                best = maxOf(best, search(next, nextSide, depth - 1, alpha, beta, ply + 1, forced))
                 alpha = maxOf(alpha, best)
                 if (beta <= alpha) break
             }
@@ -1294,10 +1457,10 @@ private class CheckersBoardView(
             for (move in moves) {
                 val next = copyBoard(position)
                 applyMove(next, move)
-                val samePlayerContinues = move.captured != null && captureMovesForPiece(next, move.toRow, move.toCol).isNotEmpty()
-                val nextSide = if (samePlayerContinues) sideToMove else 2
-                val nextForced = if (samePlayerContinues) move.toRow to move.toCol else null
-                best = minOf(best, search(next, nextSide, depth - 1, alpha, beta, ply + 1, nextForced))
+                val continuing = move.captured != null && captureMovesForPiece(next, move.toRow, move.toCol).isNotEmpty()
+                val nextSide = if (continuing) sideToMove else 2
+                val forced = if (continuing) move.toRow to move.toCol else null
+                best = minOf(best, search(next, nextSide, depth - 1, alpha, beta, ply + 1, forced))
                 beta = minOf(beta, best)
                 if (beta <= alpha) break
             }
@@ -1322,15 +1485,20 @@ private class CheckersBoardView(
         val piece = position[row][col] ?: return emptyList()
         if (piece.side != side) return emptyList()
         val captures = allCaptureMoves(position, side)
-        return if (captures.isNotEmpty()) captures.filter { it.fromRow == row && it.fromCol == col }
-        else simpleMovesForPiece(position, row, col)
+        val pieceCaptures = captures.filter { it.fromRow == row && it.fromCol == col }
+        return if (mandatoryCapture && captures.isNotEmpty()) {
+            pieceCaptures
+        } else {
+            pieceCaptures + simpleMovesForPiece(position, row, col)
+        }
     }
 
     private fun allMoves(position: Array<Array<Piece?>>, side: Int): List<Move> {
         val captures = allCaptureMoves(position, side)
-        if (captures.isNotEmpty()) return captures
+        if (mandatoryCapture && captures.isNotEmpty()) return captures
         val result = mutableListOf<Move>()
         for (r in 0..7) for (c in 0..7) if (position[r][c]?.side == side) {
+            result.addAll(captures.filter { it.fromRow == r && it.fromCol == c })
             result.addAll(simpleMovesForPiece(position, r, c))
         }
         return result
@@ -1347,14 +1515,21 @@ private class CheckersBoardView(
     private fun captureMovesForPiece(position: Array<Array<Piece?>>, row: Int, col: Int): List<Move> {
         val piece = position[row][col] ?: return emptyList()
         val result = mutableListOf<Move>()
-        val directions = listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)
-        if (!piece.king) {
+        val directions = when {
+            piece.king || menCaptureBackward -> listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)
+            piece.side == 1 -> listOf(-1 to -1, -1 to 1)
+            else -> listOf(1 to -1, 1 to 1)
+        }
+        if (!piece.king || !flyingKings) {
             for ((dr, dc) in directions) {
                 val middleR = row + dr
                 val middleC = col + dc
                 val targetR = row + 2 * dr
                 val targetC = col + 2 * dc
-                if (inside(targetR, targetC) && position[middleR][middleC]?.side == otherSide(piece.side) && position[targetR][targetC] == null) {
+                if (inside(middleR, middleC) && inside(targetR, targetC) &&
+                    position[middleR][middleC]?.side == otherSide(piece.side) &&
+                    position[targetR][targetC] == null
+                ) {
                     result.add(Move(row, col, targetR, targetC, middleR to middleC))
                 }
             }
@@ -1389,7 +1564,7 @@ private class CheckersBoardView(
             var c = col + dc
             while (inside(r, c) && position[r][c] == null) {
                 result.add(Move(row, col, r, c))
-                if (!piece.king) break
+                if (!piece.king || !flyingKings) break
                 r += dr
                 c += dc
             }
@@ -1416,3 +1591,4 @@ private class CheckersBoardView(
     private fun sideName(side: Int) = if (side == 1) "Светлые" else "Тёмные"
     private fun setStatus(value: String) = onStatusChanged(value)
 }
+
