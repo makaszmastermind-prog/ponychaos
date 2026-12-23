@@ -67,7 +67,7 @@ class GamesActivity : Activity() {
         page.addView(gameCard("Крестики-нолики", "Играй против компьютера или вдвоём на одном устройстве.") {
             showTicTacToe()
         }, matchWrap().apply { bottomMargin = dp(10) })
-        page.addView(gameCard("Портау", "Карточная стратегия в духе Warframe: набирай очки, захватывай джокеры и мешай сопернику.") {
+        page.addView(gameCard("Портау", "Заполняй слоты от туза до короля, набирай очки и забирай джокеров у компьютера.") {
             startActivity(Intent(this, PortauActivity::class.java))
         }, matchWrap().apply { bottomMargin = dp(10) })
         page.addView(gameCard("UNO", "Классическая UNO против компьютера: совпадай цветом или значением, используй спецкарты и объявляй UNO.") {
