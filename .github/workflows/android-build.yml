@@ -11,6 +11,7 @@ on:
       - stable/opengles-1.0.45
       - stable/opengles-1.0.46
       - stable/opengles-1.0.47
+      - stable/opengles-1.0.48
     paths-ignore:
       - PROJECT_STATUS.txt
   workflow_dispatch:
