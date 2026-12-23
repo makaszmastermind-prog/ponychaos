@@ -55,6 +55,13 @@ class SnakeActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = gameRoot()
         root.addView(gameHeader("Змейка"), fullWrap())
+        root.addView(gameButton("Правила", 14f) {
+            AlertDialog.Builder(this)
+                .setTitle("Правила — Змейка")
+                .setMessage("Управляй змейкой четырьмя стрелками и собирай еду. За каждую еду змейка становится длиннее и получает 10 очков. Нельзя врезаться в стены или в собственное тело. Кнопка «Пауза» останавливает движение, «Заново» начинает новую партию.")
+                .setPositiveButton("Понятно", null)
+                .show()
+        }, fullWrap().apply { bottomMargin = dp(6) })
         scoreLabel = gameLabel("", 16f, Color.rgb(35, 54, 68), true)
         root.addView(scoreLabel, fullWrap().apply { bottomMargin = dp(6) })
 
@@ -354,6 +361,13 @@ class TetrisActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = gameRoot()
         root.addView(gameHeader("Тетрис"), fullWrap())
+        root.addView(gameButton("Правила", 14f) {
+            AlertDialog.Builder(this)
+                .setTitle("Правила — Тетрис")
+                .setMessage("Перемещай и вращай падающие фигуры, чтобы заполнять горизонтальные линии без пробелов. Заполненная линия исчезает и приносит очки. Чем больше линий удалено, тем выше скорость падения. Стрелки двигают фигуру, круговая стрелка вращает, кнопка «Сбросить вниз» опускает фигуру сразу, «Пауза» останавливает игру.")
+                .setPositiveButton("Понятно", null)
+                .show()
+        }, fullWrap().apply { bottomMargin = dp(6) })
         status = gameLabel("", 16f, Color.rgb(35, 54, 68), true)
         root.addView(status, fullWrap().apply { bottomMargin = dp(6) })
         game = TetrisBoardView(this) { score, level, record, over ->
@@ -699,6 +713,13 @@ class ChessActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = gameRoot()
         root.addView(gameHeader("Шахматы"), fullWrap())
+        root.addView(gameButton("Правила", 14f) {
+            AlertDialog.Builder(this)
+                .setTitle("Правила — Шахматы")
+                .setMessage("Ты играешь белыми против Stockfish. Выбери свою фигуру, затем подсвеченную клетку назначения. Шахматы заканчиваются матом, патом или ничьей по правилам. При превращении пешки выбери, в какую фигуру она превратится. Кнопка «Новая партия» сбрасывает доску.")
+                .setPositiveButton("Понятно", null)
+                .show()
+        }, fullWrap().apply { bottomMargin = dp(6) })
         status = gameLabel("Твой ход · белые", 15f, Color.rgb(35, 54, 68), true)
         root.addView(status, fullWrap().apply { bottomMargin = dp(8) })
         chessBoard = ChessBoardView(this) { square -> onSquareTapped(square) }
@@ -709,10 +730,6 @@ class ChessActivity : Activity() {
         root.addView(chessBoard, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(boardSize)
         ))
-        root.addView(gameLabel(
-            "Ты играешь белыми. Выбери фигуру, затем клетку назначения. Компьютер играет на максимальной силе Stockfish.",
-            12f, Color.rgb(83, 101, 113), false
-        ).apply { gravity = Gravity.CENTER; setPadding(dp(4), dp(10), dp(4), dp(10)) }, fullWrap())
         newGameButton = gameButton("Новая партия") { newGame() }
         root.addView(newGameButton, fullWrap())
         root.addView(gameButton("Открытые лицензии", 14f) { showOpenSourceLicenses() },
@@ -751,22 +768,13 @@ class ChessActivity : Activity() {
 
         val options = allowedMoves.filter { it.to == square }
         if (options.isNotEmpty()) {
-            val move = options.firstOrNull { it.promotion == Piece.WHITE_QUEEN } ?: options.first()
-            val beforeFen = board.fen
-            if (board.isMoveLegal(move, true) && board.doMove(move, true)) {
-                selectedFrom = null
-                allowedMoves = emptyList()
-                thinking = true
-                status.text = "Ход анимируется…"
-                val serial = gameSerial
-                chessBoard.animateMove(beforeFen, board, move) {
-                    if (serial != gameSerial || isFinishing) return@animateMove
-                    thinking = false
-                    if (updateGameStatus()) return@animateMove
-                    makeComputerMove()
-                }
-                return
+            val promotionMoves = options.filter { it.promotion != null }
+            if (promotionMoves.isNotEmpty()) {
+                showPromotionChooser(promotionMoves)
+            } else {
+                playPlayerMove(options.first())
             }
+            return
         }
 
         val piece = board.getPiece(square)
@@ -778,6 +786,45 @@ class ChessActivity : Activity() {
             allowedMoves = emptyList()
         }
         chessBoard.setPosition(board, selectedFrom, allowedMoves)
+    }
+
+    private fun showPromotionChooser(options: List<Move>) {
+        val promotionChoices = listOf(
+            Piece.WHITE_QUEEN to "Ферзь",
+            Piece.WHITE_ROOK to "Ладья",
+            Piece.WHITE_BISHOP to "Слон",
+            Piece.WHITE_KNIGHT to "Конь"
+        )
+        val byPiece = options.associateBy { it.promotion }
+        val available = promotionChoices.filter { byPiece.containsKey(it.first) }
+        AlertDialog.Builder(this)
+            .setTitle("Выбери превращение пешки")
+            .setItems(available.map { it.second }.toTypedArray()) { _, index ->
+                byPiece[available[index].first]?.let(::playPlayerMove)
+            }
+            .setOnCancelListener {
+                chessBoard.setPosition(board, selectedFrom, allowedMoves)
+            }
+            .show()
+    }
+
+    private fun playPlayerMove(move: Move) {
+        val beforeFen = board.fen
+        if (!board.isMoveLegal(move, true) || !board.doMove(move, true)) {
+            status.text = "Этот ход больше недоступен."
+            return
+        }
+        selectedFrom = null
+        allowedMoves = emptyList()
+        thinking = true
+        status.text = "Ход анимируется…"
+        val serial = gameSerial
+        chessBoard.animateMove(beforeFen, board, move) {
+            if (serial != gameSerial || isFinishing) return@animateMove
+            thinking = false
+            if (updateGameStatus()) return@animateMove
+            makeComputerMove()
+        }
     }
 
     private fun makeComputerMove() {
