@@ -42,7 +42,7 @@ class ArcadeExtraActivity : Activity() {
         val (title, rules, view) = when (game) {
             GAME_TOWER -> Triple(
                 "Башня с крана",
-                "У тебя 30 секунд и 3 ошибки. Этаж на кране качается как маятник — нажми на игровое поле, чтобы отпустить его. Если центр блока близок к центру последнего этажа, он установится целиком и даст больше времени (до 3 секунд за точное попадание). За сильный промах блок падает и считается ошибкой. Все этажи сохраняют одинаковый размер. Время можно накопить до 60 секунд.",
+                "У тебя 30 секунд и 3 ошибки. Этаж на кране качается как маятник — нажми на игровое поле, чтобы отпустить его. Если центр блока близок к центру предыдущего этажа, он установится целиком, сохранив размер и фактическое смещение, и даст больше времени (до 3 секунд за точное попадание). За сильный промах блок падает и считается ошибкой. Время можно накопить до 60 секунд.",
                 TowerStackView(this)
             )
             GAME_JUMP -> Triple(
@@ -286,7 +286,12 @@ private class FlappyPegasusView(context: Context) : ArcadeView(context) {
         }
         pipes.removeAll { it.x + pipeWidth < -d(10f) }
 
-        val bird = RectF(birdX - d(20f), birdY - d(15f), birdX + d(20f), birdY + d(15f))
+        val bird = RectF(
+            birdX - birdSize * 0.40f,
+            birdY - birdSize * 0.29f,
+            birdX + birdSize * 0.40f,
+            birdY + birdSize * 0.29f
+        )
         val groundY = height - groundHeight
         if (bird.top < 0f || bird.bottom > groundY) {
             gameOver = true
@@ -667,7 +672,17 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
             val accuracy = (1f - offset / allowedOffset).coerceIn(0f, 1f)
             val bonus = 0.5f + accuracy * 2.5f
             val top = previous.top - blockHeight
-            layers.add(RectF(previous.left, top, previous.right, top + blockHeight))
+            val halfWidth = blockWidth * 0.5f
+            val placedCenterX = movingCenterX.coerceIn(
+                halfWidth + d(8f),
+                (width - halfWidth - d(8f)).coerceAtLeast(halfWidth + d(8f))
+            )
+            layers.add(RectF(
+                placedCenterX - halfWidth,
+                top,
+                placedCenterX + halfWidth,
+                top + blockHeight
+            ))
             score++
             lastBonus = bonus
             timeLeft = min(maxTime, timeLeft + bonus)
