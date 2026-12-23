@@ -802,11 +802,12 @@ private class Game2048View(
     ) {
         val half = cell * 0.46f * scale
         val rect = RectF(centerX - half, centerY - half, centerX + half, centerY + half)
-        paint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
         paint.color = tileColor(value)
+        paint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
         canvas.drawRoundRect(rect, corner * scale, corner * scale, paint)
         if (value != 0 && alpha > 0f) {
             paint.color = if (value <= 4) Color.rgb(105, 94, 82) else Color.WHITE
+            paint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
             paint.textAlign = Paint.Align.CENTER
             paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
             paint.textSize = cell * if (value >= 1024) 0.28f else if (value >= 128) 0.32f else 0.38f
@@ -1124,8 +1125,13 @@ private class CheckersBoardView(
     override fun onDetachedFromWindow() {
         invalidatePendingComputerMove()
         // Finish a logical move if its visual animation is interrupted by navigation.
+        val interruptedMove = activeAnimation?.move
+        moveAnimationGeneration++
         moveAnimator?.cancel()
         moveAnimator = null
+        activeAnimation = null
+        moveAnimating = false
+        if (interruptedMove != null) completeMove(interruptedMove)
         super.onDetachedFromWindow()
     }
 
@@ -1212,17 +1218,20 @@ private class CheckersBoardView(
         alpha: Int = 255,
         kingOverride: Boolean = piece.king
     ) {
-        paint.alpha = alpha.coerceIn(0, 255)
+        val pieceAlpha = alpha.coerceIn(0, 255)
         val radius = cell * 0.36f
         paint.color = if (piece.side == 1) Color.rgb(239, 230, 211) else Color.rgb(49, 54, 60)
+        paint.alpha = pieceAlpha
         canvas.drawCircle(cx, cy, radius, paint)
         paint.color = if (piece.side == 1) Color.rgb(166, 145, 116) else Color.rgb(18, 22, 27)
+        paint.alpha = pieceAlpha
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = cell * 0.045f
         canvas.drawCircle(cx, cy, radius * 0.82f, paint)
         paint.style = Paint.Style.FILL
         if (kingOverride) {
             paint.color = if (piece.side == 1) Color.rgb(145, 79, 35) else Color.rgb(245, 206, 93)
+            paint.alpha = pieceAlpha
             paint.textAlign = Paint.Align.CENTER
             paint.textSize = cell * 0.43f
             paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
