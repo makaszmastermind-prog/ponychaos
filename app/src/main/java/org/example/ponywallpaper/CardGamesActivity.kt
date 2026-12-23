@@ -432,12 +432,12 @@ private class PortauModel {
             // Забранный с поля джокер и есть карта на замену.
             playerHand.add(existing!!.card)
             board[slot] = PortauPlaced(card, 0)
-            status = "Ты забрал джокер! Очки за захват не начисляются."
+            status = unoPenaltyNotice + "Ты забрал джокер! Очки за захват не начисляются."
         } else {
             val earned = pointsForSlot(slot)
             board[slot] = PortauPlaced(card, 0)
             playerScore += earned
-            status = "Ты получил $earned очк."
+            status = unoPenaltyNotice + "Ты получил $earned очк."
             // При обычном ходе сразу добираем одну карту из колоды.
             drawCard()?.let(playerHand::add)
         }
@@ -1007,10 +1007,12 @@ private class UnoModel {
             return false
         }
 
+        // Drawing is also an action: an outstanding UNO call is resolved first.
+        val unoPenaltyNotice = applyUncalledUnoPenalty()
         val card = drawCard()
         if (card == null) {
             playerTurn = false
-            status = "Колода закончилась. Ход переходит сопернику."
+            status = unoPenaltyNotice + "Колода закончилась. Ход переходит сопернику."
             return true
         }
 
@@ -1018,12 +1020,12 @@ private class UnoModel {
         lastDrawnId = card.id
         hasDrawnThisTurn = true
         if (isPlayableInHand(card, playerHand)) {
-            status = "Карта подходит. Можно сыграть только её или передать ход."
+            status = unoPenaltyNotice + "Карта подходит. Можно сыграть только её или передать ход."
         } else {
             hasDrawnThisTurn = false
             lastDrawnId = null
             playerTurn = false
-            status = "Карта не подходит. Ход соперника."
+            status = unoPenaltyNotice + "Карта не подходит. Ход соперника."
         }
         return true
     }
@@ -1050,6 +1052,22 @@ private class UnoModel {
         return true
     }
 
+    /**
+     * In this two-player game, a skip/reverse/draw card can give the same
+     * player another move. UNO must still be called before that next action.
+     * Otherwise the player draws the standard two-card penalty.
+     */
+    private fun applyUncalledUnoPenalty(): String {
+        if (!playerUnoPending) return ""
+        val taken = drawCards(playerHand, 2)
+        playerUnoPending = false
+        return if (taken > 0) {
+            "Ты не объявил UNO и получил $taken штрафные карты. "
+        } else {
+            "Ты не объявил UNO, но колода закончилась — штрафные карты недоступны. "
+        }
+    }
+
     fun playPlayerCard(index: Int, chosenColor: Int?): Boolean {
         if (!canPlayPlayerCard(index)) {
             status = if (hasDrawnThisTurn) {
@@ -1066,6 +1084,9 @@ private class UnoModel {
             return false
         }
 
+        // If a special card kept the turn with the player, enforce the UNO
+        // call before allowing another card to be played.
+        val unoPenaltyNotice = applyUncalledUnoPenalty()
         playerHand.removeAt(index)
         discardPile.add(card)
         currentColor = card.color ?: chosenColor ?: 0
@@ -1118,12 +1139,7 @@ private class UnoModel {
     fun playBotTurn() {
         if (playerTurn || roundFinished) return
 
-        var penaltyNotice = ""
-        if (playerUnoPending) {
-            val taken = drawCards(playerHand, 2)
-            playerUnoPending = false
-            penaltyNotice = "Ты не объявил UNO и взял " + taken + " штрафные карты. "
-        }
+        val penaltyNotice = applyUncalledUnoPenalty()
 
         var index = bestBotCardIndex()
         if (index < 0) {
