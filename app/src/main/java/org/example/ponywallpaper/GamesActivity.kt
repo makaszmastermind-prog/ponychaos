@@ -342,13 +342,6 @@ class GamesActivity : Activity() {
         page.addView(actionButton("Новая партия") { board.newGame() }, matchWrap().apply {
             topMargin = dp(12)
         })
-        page.addView(makeText(
-            "Шашки ходят вперёд. Настройки меняют обязательность взятия, направление взятия простой шашкой и дальность хода дамки. Если после взятия есть продолжение, серия завершается только после последнего взятия.",
-            13f, muted
-        ).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(4), dp(10), dp(4), dp(12))
-        }, matchWrap())
         showPage(page)
     }
 
