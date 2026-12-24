@@ -661,8 +661,10 @@ private:
             // fractional-coordinate hairline from exposing the sky beneath.
             const float tileLeft = std::round(tileIndex * tileWidth + offset);
             const float tileRight = std::round((tileIndex + 1) * tileWidth + offset);
+            // Extend neighbouring tile draws by one physical pixel so
+            // Direct2D never exposes a background hairline between quads.
             const D2D1_RECT_F destination = D2D1::RectF(
-                tileLeft, top, tileRight, s.height);
+                tileLeft - 1.0f, top, tileRight + 1.0f, s.height);
 
             // The supplied panorama is already horizontally seamless.
             // Repeat it in its original orientation; do not mirror the trees
