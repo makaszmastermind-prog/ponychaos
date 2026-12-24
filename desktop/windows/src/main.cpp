@@ -38,6 +38,7 @@ constexpr wchar_t kClassName[] = L"PonyChaosDesktopWindow";
 constexpr wchar_t kAppName[] = L"Pony Chaos Desktop";
 constexpr wchar_t kRunValue[] = L"PonyChaosDesktop";
 constexpr UINT_PTR kTimer = 1;
+constexpr UINT_PTR kManagerTimer = 2;
 constexpr UINT kTrayMessage = WM_APP + 17;
 constexpr UINT kPauseCommand = 1001;
 constexpr UINT kStartupCommand = 1002;
