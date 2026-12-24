@@ -771,7 +771,7 @@ private:
         if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                           0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) return;
         if (enabled) {
-            const std::wstring command = L"\\"" + ExePath() + L"\\"";
+            const std::wstring command = L"\"" + ExePath() + L"\"";
             RegSetValueExW(key, kRunValue, 0, REG_SZ,
                 reinterpret_cast<const BYTE*>(command.c_str()),
                 static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
