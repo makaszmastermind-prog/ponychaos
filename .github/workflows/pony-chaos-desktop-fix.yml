@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "desktop/windows-live-wallpaper"
+      - "desktop/windows-live-wallpaper-0.1.7"
     paths:
       - "desktop/windows/**"
       - ".github/workflows/pony-chaos-desktop-fix.yml"
