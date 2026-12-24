@@ -77,6 +77,7 @@ constexpr int kSettingsSceneReset = 3017;
 constexpr int kSettingsSnow = 3018;
 constexpr int kSettingsPonyCount = 3019;
 constexpr int kSettingsPonyTimer = 3020;
+constexpr int kSettingsCalibrationLine = 3021;
 constexpr UINT kFpsNotConfigured = std::numeric_limits<UINT>::max();
 constexpr int kDebugEditY = 2101;
 constexpr int kDebugUp = 2102;
@@ -299,6 +300,18 @@ bool ReadSnowEnabledSetting() {
     const auto settings = SettingsFilePath();
     return settings.empty() ||
         GetPrivateProfileIntW(L"Scene", L"SnowEnabled", 1, settings.c_str()) != 0;
+}
+
+bool ReadCalibrationLineEnabledSetting() {
+    const auto settings = SettingsFilePath();
+    return !settings.empty() &&
+        GetPrivateProfileIntW(L"Scene", L"CalibrationLine", 0, settings.c_str()) != 0;
+}
+
+void WriteCalibrationLineEnabledSetting(bool enabled) {
+    const auto settings = SettingsFilePath();
+    if (!settings.empty()) WritePrivateProfileStringW(
+        L"Scene", L"CalibrationLine", enabled ? L"1" : L"0", settings.c_str());
 }
 
 void WriteSnowEnabledSetting(bool enabled) {
@@ -567,16 +580,9 @@ public:
         DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                             reinterpret_cast<IUnknown**>(write_.GetAddressOf()));
         if (write_) {
-            write_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"ru-RU",
-                titleFormat_.GetAddressOf());
             write_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"ru-RU",
                 captionFormat_.GetAddressOf());
-            if (titleFormat_) {
-                titleFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                titleFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            }
             if (captionFormat_) {
                 captionFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                 captionFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -601,8 +607,8 @@ public:
 
         LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
         LoadPanorama(panoramaPath);
-        const auto ponyDirectory = PonyLibraryDirectoryPath();
-        LogDesktopDiagnostic(L"Bundled pony assets path: " + ponyDirectory.wstring());
+        const auto ponyDirectory = assetDirectory / L"ponies";
+        LogDesktopDiagnostic(L"Default active pony assets path: " + ponyDirectory.wstring());
         const std::array<std::filesystem::path, 2> ponyDirectories{
             userPonyDirectory, ponyDirectory
         };
@@ -879,6 +885,9 @@ private:
         std::vector<std::filesystem::path> files;
         std::set<std::wstring> seenNames;
         size_t missingDirectories = 0;
+        // Directory order is intentional: active user-selected GIFs are loaded
+        // first, then the seven bundled defaults. The 165-item library remains
+        // selectable from Settings and is not decoded until the user imports it.
         for (const auto& directory : directories) {
             if (directory.empty()) continue;
             std::error_code ec;
@@ -886,6 +895,7 @@ private:
                 ++missingDirectories;
                 continue;
             }
+            std::vector<std::filesystem::path> directoryFiles;
             for (std::filesystem::directory_iterator it(directory, ec), end;
                  !ec && it != end; it.increment(ec)) {
                 if (!it->is_regular_file(ec)) continue;
@@ -893,15 +903,18 @@ private:
                 std::transform(extension.begin(), extension.end(), extension.begin(),
                     [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
                 if (extension != L".gif") continue;
-                const std::wstring identity = it->path().filename().wstring();
-                if (seenNames.insert(identity).second) files.push_back(it->path());
+                directoryFiles.push_back(it->path());
+            }
+            std::sort(directoryFiles.begin(), directoryFiles.end());
+            for (const auto& file : directoryFiles) {
+                const std::wstring identity = file.filename().wstring();
+                if (seenNames.insert(identity).second) files.push_back(file);
             }
         }
-        std::sort(files.begin(), files.end());
 
-        // Keep a bounded number of GIFs per display render target. User-added
-        // GIFs are loaded beside the built-ins without editing the install folder.
-        constexpr size_t kMaxPonyAnimations = 24;
+        // At most 24 user-selected + 7 bundled defaults are decoded per
+        // monitor. The full 165-file library is shipped separately for choice.
+        constexpr size_t kMaxPonyAnimations = 32;
         size_t failedFiles = 0;
         for (const auto& file : files) {
             if (sprites_.size() >= kMaxPonyAnimations) break;
@@ -1305,7 +1318,6 @@ private:
     UINT panoramaWidth_ = 0;
     UINT panoramaHeight_ = 0;
     ComPtr<IDWriteFactory> write_;
-    ComPtr<IDWriteTextFormat> titleFormat_;
     ComPtr<IDWriteTextFormat> captionFormat_;
     ComPtr<IDWriteTextFormat> debugFormat_;
     std::vector<SpriteAnimation> sprites_;
@@ -1860,7 +1872,8 @@ private:
                 surface->renderer->Draw(hwnd, elapsed + surface->phaseOffset, paused_,
                     static_cast<unsigned int>(SurfaceIndex(hwnd) + 1),
                     static_cast<unsigned int>(surfaces_.size()),
-                    surface->fps, surface->fpsMeter.measuredFps);
+                    surface->fps, surface->fpsMeter.measuredFps,
+                    ReadCalibrationLineEnabledSetting());
             }
             EndPaint(hwnd, &ps);
             if (surface) surface->frameMessagePending.store(false, std::memory_order_release);
@@ -2261,6 +2274,14 @@ private:
             kSettingsPonyUp, left + 316, y, 70, 30);
         y += 36;
 
+        calibrationLineCheckbox_ = CreateSettingsControl(
+            L"BUTTON", L"Показывать линию калибровки на обоях",
+            BS_AUTOCHECKBOX | WS_TABSTOP, kSettingsCalibrationLine,
+            left, y, 300, 26);
+        SendMessageW(calibrationLineCheckbox_, BM_SETCHECK,
+            ReadCalibrationLineEnabledSetting() ? BST_CHECKED : BST_UNCHECKED, 0);
+        y += 30;
+
         CreateSettingsControl(L"STATIC", L"Положение линии снега:", SS_LEFT, 0,
             left, y + 4, 190, 24);
         sceneLineValue_ = CreateSettingsControl(L"STATIC", L"0 px",
@@ -2547,6 +2568,13 @@ private:
         AttachToDesktop();
     }
 
+    void SaveCalibrationLinePreference() {
+        const bool enabled = calibrationLineCheckbox_ &&
+            SendMessageW(calibrationLineCheckbox_, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        WriteCalibrationLineEnabledSetting(enabled);
+        AttachToDesktop();
+    }
+
     void SavePonyCountPreference() {
         if (!ponyCountCombo_) return;
         const LRESULT selected = SendMessageW(ponyCountCombo_, CB_GETCURSEL, 0, 0);
@@ -2583,6 +2611,9 @@ private:
                 return 0;
             case kSettingsSnow:
                 SaveSnowPreference();
+                return 0;
+            case kSettingsCalibrationLine:
+                SaveCalibrationLinePreference();
                 return 0;
             case kSettingsPonyCount:
                 if (HIWORD(wp) == CBN_SELCHANGE) SavePonyCountPreference();
@@ -2653,6 +2684,7 @@ private:
             snowCheckbox_ = nullptr;
             ponyCountCombo_ = nullptr;
             ponyTimerCombo_ = nullptr;
+            calibrationLineCheckbox_ = nullptr;
             return 0;
         default:
             break;
@@ -2712,6 +2744,7 @@ private:
     HWND snowCheckbox_ = nullptr;
     HWND ponyCountCombo_ = nullptr;
     HWND ponyTimerCombo_ = nullptr;
+    HWND calibrationLineCheckbox_ = nullptr;
     bool userPaused_ = false;
     bool systemPaused_ = false;
     bool paused_ = false;
