@@ -40,6 +40,14 @@ jobs:
           if (Test-Path "desktop/windows/assets") {
             Copy-Item "desktop/windows/assets" "$package/assets" -Recurse -Force
           }
+          $panoramaBase64 = Get-Content "desktop/windows/assets/panorama.png.base64" -Raw
+          $panoramaBytes = [Convert]::FromBase64String($panoramaBase64.Trim())
+          [IO.File]::WriteAllBytes("$package/assets/panorama.png", $panoramaBytes)
+
+          $defaultPonies = (Get-ChildItem "$package/assets/ponies" -Filter *.gif -File).Count
+          if ($defaultPonies -ne 7) {
+            throw "Expected 7 default active pony GIFs, found $defaultPonies"
+          }
           $library = "desktop/windows/assets/pony-library"
           $libraryCount = (Get-ChildItem $library -Filter *.gif -File).Count
           if ($libraryCount -ne 165) {
