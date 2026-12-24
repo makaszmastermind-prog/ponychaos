@@ -62,6 +62,11 @@ constexpr int kDebugScaleUp5 = 2110;
 constexpr int kDebugReset = 2111;
 constexpr int kDebugClose = 2112;
 constexpr int kDebugCopy = 2113;
+constexpr int kDebugBgDown1 = 2114;
+constexpr int kDebugBgUp1 = 2115;
+constexpr int kDebugBgDown5 = 2116;
+constexpr int kDebugBgUp5 = 2117;
+constexpr int kDebugBgReset = 2118;
 
 bool CopyUnicodeText(HWND owner, const std::wstring& value) {
     if (!OpenClipboard(owner)) return false;
@@ -426,9 +431,15 @@ public:
 
     float GetDebugPonyScale() const { return debugPonyScale_; }
 
+    void AdjustDebugBackgroundScale(float delta) {
+        debugBackgroundScale_ = std::clamp(debugBackgroundScale_ + delta, 0.5f, 3.0f);
+    }
+
+    float GetDebugBackgroundScale() const { return debugBackgroundScale_; }
+
     std::wstring GetDebugReport() const {
         std::wostringstream out;
-        out << L"--- Pony Chaos Desktop 0.1.10 Debug ---\n";
+        out << L"--- Pony Chaos Desktop 0.1.11 Debug ---\n";
         if (!target_) {
             out << L"Renderer: not initialized\n";
             return out.str();
@@ -453,12 +464,14 @@ public:
         out << L"Baseline percent: " << (size.height > 0.0f
             ? DebugBaselineY(size) * 100.0f / size.height : 0.0f) << L"% of client height\n";
         out << L"Pony scale: " << (debugPonyScale_ * 100.0f) << L"%\n";
+        out << L"Background scale: " << (debugBackgroundScale_ * 100.0f) << L"%\n";
         return out.str();
     }
 
     void ResetDebugAdjustments() {
         debugLineOffsetTexturePixels_ = 0.0f;
         debugPonyScale_ = 1.0f;
+        debugBackgroundScale_ = 1.0f;
     }
 
     void Draw(HWND hwnd, float seconds, bool paused,
@@ -499,12 +512,13 @@ private:
         if (FAILED(hr)) { ReleaseTarget(); return hr; }
 
         const D2D1_GRADIENT_STOP stops[] = {
-            {0.0f, C(7, 12, 48)},
-            {0.48f, C(14, 20, 77)},
-            {1.0f, C(20, 24, 91)}
+            {0.0f, C(5, 9, 36)},
+            {0.38f, C(7, 15, 58)},
+            {0.76f, C(8, 19, 88)},
+            {1.0f, panoramaTopColor_}
         };
         ComPtr<ID2D1GradientStopCollection> collection;
-        hr = target_->CreateGradientStopCollection(stops, 3, D2D1_GAMMA_2_2,
+        hr = target_->CreateGradientStopCollection(stops, 4, D2D1_GAMMA_2_2,
             D2D1_EXTEND_MODE_CLAMP, collection.GetAddressOf());
         if (SUCCEEDED(hr)) {
             hr = target_->CreateLinearGradientBrush(
@@ -584,6 +598,28 @@ private:
 
         hr = converter->GetSize(&panoramaWidth_, &panoramaHeight_);
         if (FAILED(hr)) return;
+
+        // Sample the top row from the actual full-resolution source. The row
+        // is almost uniform; its mean gives a stable colour for sky extension.
+        if (panoramaWidth_ > 0) {
+            const UINT stride = panoramaWidth_ * 4U;
+            std::vector<BYTE> topRow(static_cast<size_t>(stride));
+            WICRect topRect{0, 0, static_cast<INT>(panoramaWidth_), 1};
+            if (SUCCEEDED(converter->CopyPixels(&topRect, stride, stride, topRow.data()))) {
+                unsigned long long sumB = 0, sumG = 0, sumR = 0;
+                for (UINT x = 0; x < panoramaWidth_; ++x) {
+                    const size_t p = static_cast<size_t>(x) * 4U;
+                    sumB += topRow[p + 0];
+                    sumG += topRow[p + 1];
+                    sumR += topRow[p + 2];
+                }
+                panoramaTopColor_ = C(
+                    static_cast<BYTE>(sumR / panoramaWidth_),
+                    static_cast<BYTE>(sumG / panoramaWidth_),
+                    static_cast<BYTE>(sumB / panoramaWidth_));
+            }
+        }
+
         hr = wic_->CreateBitmapFromSource(converter.Get(), WICBitmapCacheOnLoad,
                                      panoramaSource_.GetAddressOf());
         if (FAILED(hr)) {
@@ -691,9 +727,11 @@ private:
     }
 
     void DrawSky(D2D1_SIZE_F s, float) {
-        // Fallback only: the enlarged panorama covers the full screen, while
-        // this sampled-tone gradient prevents a hard edge if assets are absent.
-        background_->SetTransform(D2D1::Matrix3x2F::Scale(1.0f, s.height));
+        // Stretch the sky gradient only over the exposed area above the panorama.
+        // Its final colour equals the average of the source image's top row, so
+        // the sky continues upward without a visible horizontal cut.
+        const float exposedSkyHeight = std::max(1.0f, s.height - PanoramaHeight(s));
+        background_->SetTransform(D2D1::Matrix3x2F::Scale(1.0f, exposedSkyHeight));
         target_->FillRectangle(D2D1::RectF(0.0f, 0.0f, s.width, s.height),
                                background_.Get());
         background_->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -701,12 +739,12 @@ private:
 
     float PanoramaHeight(D2D1_SIZE_F) const {
         if (panoramaWidth_ == 0 || panoramaHeight_ == 0) return 0.0f;
-        // Fixed physical-pixel scale: one source-image pixel always occupies
-        // exactly one physical display pixel, regardless of preview window size.
+        // 100% is the calibrated 1:1 physical-pixel mapping. The optional
+        // debug scale multiplies it without depending on the window dimensions.
         FLOAT dpiX = 96.0f, dpiY = 96.0f;
         if (target_) target_->GetDpi(&dpiX, &dpiY);
-        return static_cast<float>(panoramaHeight_) * 96.0f /
-            std::max(1.0f, dpiY);
+        return static_cast<float>(panoramaHeight_) * 96.0f *
+            debugBackgroundScale_ / std::max(1.0f, dpiY);
     }
 
     float SnowLineY(D2D1_SIZE_F s) const {
@@ -828,10 +866,14 @@ private:
             DrawFallbackPonies(s, seconds, groundY, debugPonyScale_);
             return;
         }
-        const float desiredHeight = std::clamp(std::min(s.width, s.height) * 0.075f,
-                                               68.0f, 84.0f);
+        FLOAT dpiX = 96.0f, dpiY = 96.0f;
+        target_->GetDpi(&dpiX, &dpiY);
+        // All GIFs are normalized to the same visible height. Their source
+        // aspect ratios are kept, but the per-file native dimensions no longer
+        // make one pony taller or shorter than the others.
+        const float desiredHeight = 82.0f * 96.0f / std::max(1.0f, dpiY);
         const float scaledDesiredHeight = desiredHeight * debugPonyScale_;
-        const float slotWidth = std::clamp(scaledDesiredHeight * 1.9f, 100.0f, 420.0f);
+        const float slotWidth = std::clamp(scaledDesiredHeight * 2.0f, 100.0f, 420.0f);
         const float margin = std::clamp(std::min(s.width, s.height) * 0.015f, 6.0f, 14.0f);
         const float availableWidth = std::max(1.0f, s.width - margin * 2.0f);
         const unsigned int count = std::clamp(
@@ -844,9 +886,8 @@ private:
             const auto& sprite = sprites_[spriteIndex];
             if (sprite.frames.empty() || sprite.durationMs == 0) continue;
 
-            const float scale = static_cast<float>(PonyIntegerScale(
-                static_cast<int>(sprite.height),
-                static_cast<int>(std::lround(desiredHeight)))) * debugPonyScale_;
+            const float scale = scaledDesiredHeight /
+                static_cast<float>(std::max<UINT>(1U, sprite.height));
             const int drawWidth = std::max(1, static_cast<int>(std::lround(sprite.width * scale)));
             const int drawHeight = std::max(1, static_cast<int>(std::lround(sprite.height * scale)));
             const float centerX = margin + cellWidth * (static_cast<float>(i) + 0.5f);
@@ -921,6 +962,8 @@ private:
     std::vector<SpriteAnimation> sprites_;
     float debugLineOffsetTexturePixels_ = 0.0f;
     float debugPonyScale_ = 1.0f;
+    float debugBackgroundScale_ = 1.0f;
+    D2D1_COLOR_F panoramaTopColor_ = C(10, 23, 101);
 };
 
 class App {
@@ -1052,21 +1095,41 @@ private:
             kDebugClose, 670, 45, 82, 28);
         debugCopyButton_ = AddDebugControl(L"BUTTON", L"Копировать отчёт",
             BS_PUSHBUTTON, kDebugCopy, 760, 45, 145, 28);
+
+        AddDebugControl(L"STATIC", L"Размер фона (%):", SS_LEFT,
+            0, 12, 84, 150, 26);
+        debugBackgroundEdit_ = AddDebugControl(L"EDIT", L"100",
+            WS_BORDER | ES_AUTOHSCROLL | ES_READONLY,
+            kDebugEditBackground, 165, 81, 88, 27);
+        AddDebugControl(L"BUTTON", L"−1%", BS_PUSHBUTTON,
+            kDebugBgDown1, 265, 81, 72, 28);
+        AddDebugControl(L"BUTTON", L"+1%", BS_PUSHBUTTON,
+            kDebugBgUp1, 342, 81, 72, 28);
+        AddDebugControl(L"BUTTON", L"−5%", BS_PUSHBUTTON,
+            kDebugBgDown5, 419, 81, 82, 28);
+        AddDebugControl(L"BUTTON", L"+5%", BS_PUSHBUTTON,
+            kDebugBgUp5, 506, 81, 82, 28);
+        AddDebugControl(L"BUTTON", L"Сброс фона", BS_PUSHBUTTON,
+            kDebugBgReset, 593, 81, 105, 28);
         debugControlsCreated_ = true;
         UpdateDebugFields();
     }
 
     void UpdateDebugFields() {
-        if (!debug_ || !debugYEdit_ || !debugScaleEdit_) return;
+        if (!debug_ || !debugYEdit_ || !debugScaleEdit_ || !debugBackgroundEdit_) return;
         if (debugCopyButton_) SetWindowTextW(debugCopyButton_, L"Копировать отчёт");
         const int y = static_cast<int>(std::lround(previewRenderer_.DebugBaselineScreenY()));
         const int scale = static_cast<int>(std::lround(previewRenderer_.GetDebugPonyScale() * 100.0f));
+        const int backgroundScale = static_cast<int>(std::lround(previewRenderer_.GetDebugBackgroundScale() * 100.0f));
         wchar_t yText[32]{};
         wchar_t scaleText[32]{};
+        wchar_t backgroundText[32]{};
         swprintf_s(yText, _countof(yText), L"%d", y);
         swprintf_s(scaleText, _countof(scaleText), L"%d", scale);
+        swprintf_s(backgroundText, _countof(backgroundText), L"%d", backgroundScale);
         SetWindowTextW(debugYEdit_, yText);
         SetWindowTextW(debugScaleEdit_, scaleText);
+        SetWindowTextW(debugBackgroundEdit_, backgroundText);
     }
 
     std::wstring BuildDebugReport() const {
@@ -1124,6 +1187,21 @@ private:
             break;
         case kDebugScaleUp5:
             previewRenderer_.AdjustDebugPonyScale(0.05f);
+            break;
+        case kDebugBgDown1:
+            previewRenderer_.AdjustDebugBackgroundScale(-0.01f);
+            break;
+        case kDebugBgUp1:
+            previewRenderer_.AdjustDebugBackgroundScale(0.01f);
+            break;
+        case kDebugBgDown5:
+            previewRenderer_.AdjustDebugBackgroundScale(-0.05f);
+            break;
+        case kDebugBgUp5:
+            previewRenderer_.AdjustDebugBackgroundScale(0.05f);
+            break;
+        case kDebugBgReset:
+            previewRenderer_.AdjustDebugBackgroundScale(1.0f - previewRenderer_.GetDebugBackgroundScale());
             break;
         case kDebugReset:
             previewRenderer_.ResetDebugAdjustments();
@@ -1233,7 +1311,8 @@ private:
         case WM_COMMAND:
             if (debug_) {
                 const int id = LOWORD(wp);
-                if ((id >= kDebugUp && id <= kDebugClose) || id == kDebugCopy) {
+                if ((id >= kDebugUp && id <= kDebugClose) ||
+                    id == kDebugCopy || (id >= kDebugBgDown1 && id <= kDebugBgReset)) {
                     ApplyDebugCommand(id);
                     return 0;
                 }
@@ -1571,6 +1650,7 @@ private:
     bool debugControlsCreated_ = false;
     HWND debugYEdit_ = nullptr;
     HWND debugScaleEdit_ = nullptr;
+    HWND debugBackgroundEdit_ = nullptr;
     HWND debugCopyButton_ = nullptr;
     bool userPaused_ = false;
     bool systemPaused_ = false;
