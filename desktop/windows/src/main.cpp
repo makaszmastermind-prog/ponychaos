@@ -171,7 +171,7 @@ std::filesystem::path SelectedPanoramaAssetPath() {
         wchar_t value[32768]{};
         GetPrivateProfileStringW(L"Background", L"Path", L"", value,
             static_cast<DWORD>(std::size(value)), settings.c_str());
-        if (value[0] != L'\\0') {
+        if (value[0] != L'\0') {
             const std::filesystem::path custom(value);
             std::error_code ec;
             if (std::filesystem::is_regular_file(custom, ec)) return custom;
@@ -2039,7 +2039,7 @@ private:
                 GetWindowTextW(combo, text, static_cast<int>(std::size(text)));
                 wchar_t* end = nullptr;
                 const unsigned long entered = std::wcstoul(text, &end, 10);
-                if (end == text || (end && *end != L'\\0') ||
+                if (end == text || (end && *end != L'\0') ||
                     entered < 15UL || entered > 240UL) {
                     MessageBoxW(settingsHwnd_,
                         L"Для ручного лимита введи число от 15 до 240 FPS или выбери «Авто».",
@@ -2060,11 +2060,11 @@ private:
     }
 
     void ChooseCustomBackground() {
-        std::vector<wchar_t> filename(32768, L'\\0');
+        std::vector<wchar_t> filename(32768, L'\0');
         const wchar_t filter[] =
-            L"Изображения (*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif)\\0"
-            L"*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif\\0"
-            L"Все файлы (*.*)\\0*.*\\0\\0";
+            L"Изображения (*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif)\0"
+            L"*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif\0"
+            L"Все файлы (*.*)\0*.*\0\0";
         OPENFILENAMEW dialog{};
         dialog.lStructSize = sizeof(dialog);
         dialog.hwndOwner = settingsHwnd_;
@@ -2100,8 +2100,8 @@ private:
     }
 
     void ImportPonyGifs() {
-        std::vector<wchar_t> buffer(65536, L'\\0');
-        const wchar_t filter[] = L"GIF-анимации (*.gif)\\0*.gif\\0Все файлы (*.*)\\0*.*\\0\\0";
+        std::vector<wchar_t> buffer(65536, L'\0');
+        const wchar_t filter[] = L"GIF-анимации (*.gif)\0*.gif\0Все файлы (*.*)\0*.*\0\0";
         OPENFILENAMEW dialog{};
         dialog.lStructSize = sizeof(dialog);
         dialog.hwndOwner = settingsHwnd_;
@@ -2116,11 +2116,11 @@ private:
         std::vector<std::filesystem::path> sources;
         const std::wstring first(buffer.data());
         const wchar_t* cursor = buffer.data() + first.size() + 1;
-        if (*cursor == L'\\0') {
+        if (*cursor == L'\0') {
             sources.emplace_back(first);
         } else {
             const std::filesystem::path folder(first);
-            while (*cursor != L'\\0') {
+            while (*cursor != L'\0') {
                 const std::wstring filename(cursor);
                 sources.push_back(folder / filename);
                 cursor += filename.size() + 1;
