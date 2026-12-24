@@ -208,12 +208,19 @@ private:
         info.cbSize = sizeof(info);
         if (!GetMonitorInfoW(monitor, &info)) return TRUE;
 
-        POINT topLeft{ info.rcMonitor.left, info.rcMonitor.top };
-        POINT bottomRight{ info.rcMonitor.right, info.rcMonitor.bottom };
-        if (!ScreenToClient(context->hwnd, &topLeft) ||
-            !ScreenToClient(context->hwnd, &bottomRight)) {
-            return TRUE;
-        }
+        // Convert monitor corners from physical screen coordinates into this
+        // wallpaper window's client coordinates. MapWindowPoints also handles
+        // monitors positioned above/left of the primary display.
+        POINT monitorCorners[2]{
+            { info.rcMonitor.left, info.rcMonitor.top },
+            { info.rcMonitor.right, info.rcMonitor.bottom }
+        };
+        SetLastError(ERROR_SUCCESS);
+        const int mapped = MapWindowPoints(nullptr, context->hwnd, monitorCorners, 2);
+        if (mapped == 0 && GetLastError() != ERROR_SUCCESS) return TRUE;
+
+        const POINT topLeft = monitorCorners[0];
+        const POINT bottomRight = monitorCorners[1];
 
         RECT client{};
         if (!GetClientRect(context->hwnd, &client)) return TRUE;
@@ -622,12 +629,33 @@ private:
         style|=WS_CHILD|WS_VISIBLE;
         SetWindowLongPtrW(hwnd_,GWL_STYLE,style);
 
-        RECT rc{};
-        GetClientRect(host,&rc);
-        const int w=std::max<LONG>(1,rc.right-rc.left);
-        const int h=std::max<LONG>(1,rc.bottom-rc.top);
-        SetWindowPos(hwnd_,HWND_BOTTOM,0,0,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
-        renderer_.Resize(static_cast<UINT>(w),static_cast<UINT>(h));
+        // Size the child to the full virtual desktop, not merely to the
+        // selected WorkerW's client rectangle (which can describe only one
+        // display on some Explorer layouts).
+        const int virtualLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        const int virtualTop = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int virtualWidth = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        int virtualHeight = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+
+        POINT desktopCorners[2]{
+            { virtualLeft, virtualTop },
+            { virtualLeft + virtualWidth, virtualTop + virtualHeight }
+        };
+        SetLastError(ERROR_SUCCESS);
+        const int mapped = MapWindowPoints(nullptr, host, desktopCorners, 2);
+        if (mapped == 0 && GetLastError() != ERROR_SUCCESS) {
+            RECT hostClient{};
+            GetClientRect(host, &hostClient);
+            desktopCorners[0] = POINT{ 0, 0 };
+            desktopCorners[1] = POINT{ hostClient.right, hostClient.bottom };
+        }
+
+        const int x = desktopCorners[0].x;
+        const int y = desktopCorners[0].y;
+        const int w = std::max<LONG>(1, desktopCorners[1].x - desktopCorners[0].x);
+        const int h = std::max<LONG>(1, desktopCorners[1].y - desktopCorners[0].y);
+        SetWindowPos(hwnd_, HWND_BOTTOM, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        renderer_.Resize(static_cast<UINT>(w), static_cast<UINT>(h));
     }
 
     void UpdatePause() {
