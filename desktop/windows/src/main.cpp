@@ -472,7 +472,7 @@ public:
         const auto ponyDirectory = assetDirectory / L"ponies";
         LogDesktopDiagnostic(L"Bundled pony assets path: " + ponyDirectory.wstring());
         const std::array<std::filesystem::path, 2> ponyDirectories{
-            ponyDirectory, userPonyDirectory
+            userPonyDirectory, ponyDirectory
         };
         LoadPonies(ponyDirectories);
         LogDesktopDiagnostic(L"Loaded pony GIFs: " + std::to_wstring(sprites_.size()));
@@ -1460,7 +1460,7 @@ private:
 
     LRESULT Handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (hwnd == hwnd_) return HandleManager(msg, wp, lp);
-        if (hwnd == settingsHwnd_) return HandleSettings(msg, wp, lp);
+        if (hwnd == settingsHwnd_ || settingsCreating_) return HandleSettings(hwnd, msg, wp, lp);
         return HandleSurface(hwnd, msg, wp, lp);
     }
 
@@ -2003,11 +2003,13 @@ private:
             SetForegroundWindow(settingsHwnd_);
             return;
         }
+        settingsCreating_ = true;
         settingsHwnd_ = CreateWindowExW(WS_EX_APPWINDOW, kClassName,
             L"Pony Chaos Desktop — Настройки",
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
             CW_USEDEFAULT, CW_USEDEFAULT, 620, 280,
             hwnd_, nullptr, instance_, this);
+        settingsCreating_ = false;
         if (settingsHwnd_) {
             ShowWindow(settingsHwnd_, SW_SHOWNORMAL);
             UpdateWindow(settingsHwnd_);
@@ -2123,7 +2125,8 @@ private:
         ShellExecuteW(settingsHwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 
-    LRESULT HandleSettings(UINT msg, WPARAM wp, LPARAM lp) {
+    LRESULT HandleSettings(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        if (settingsCreating_ && !settingsHwnd_) settingsHwnd_ = hwnd;
         switch (msg) {
         case WM_CREATE:
             CreateSettingsControls();
@@ -2153,7 +2156,7 @@ private:
             DestroyWindow(settingsHwnd_);
             return 0;
         case WM_DESTROY:
-            settingsHwnd_ = nullptr;
+            if (settingsHwnd_ == hwnd) settingsHwnd_ = nullptr;
             fpsComboBoxes_.clear();
             return 0;
         default:
@@ -2195,6 +2198,7 @@ private:
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
     HWND settingsHwnd_ = nullptr;
+    bool settingsCreating_ = false;
     std::vector<MonitorDescriptor> displayMonitors_;
     std::vector<HWND> fpsComboBoxes_;
     bool preview_ = false;
