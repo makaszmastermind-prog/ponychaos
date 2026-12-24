@@ -68,6 +68,7 @@ constexpr int kDebugBgUp1 = 2115;
 constexpr int kDebugBgDown5 = 2116;
 constexpr int kDebugBgUp5 = 2117;
 constexpr int kDebugBgReset = 2118;
+constexpr int kDebugEditBackground = 2119;
 
 bool CopyUnicodeText(HWND owner, const std::wstring& value) {
     if (!OpenClipboard(owner)) return false;
