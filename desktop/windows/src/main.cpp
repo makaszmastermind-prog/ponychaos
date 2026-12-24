@@ -469,7 +469,7 @@ private:
 
             if ((tileIndex % 2) != 0) {
                 target_->SetTransform(D2D1::Matrix3x2F::Scale(
-                    -1.0f, 1.0f, tileLeft + tileWidth * 0.5f, 0.0f));
+                    -1.0f, 1.0f, D2D1::Point2F(tileLeft + tileWidth * 0.5f, 0.0f)));
                 target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
                     D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
                 target_->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -510,9 +510,9 @@ private:
         for (float x = 0.0f; x < s.width; x += step) {
             const float wave = twoPi * (x - travel) / period + phase;
             const float broad = std::sin(wave);
-            const float small = std::sin(wave * 2.17f + phase * 0.61f);
+            const float detail = std::sin(wave * 2.17f + phase * 0.61f);
             const float y = groundY + baseOffset +
-                amplitude * (broad * 0.78f + small * 0.22f);
+                amplitude * (broad * 0.78f + detail * 0.22f);
             ridge.push_back(D2D1::Point2F(x, y));
         }
         const float endWave = twoPi * (s.width - travel) / period + phase;
@@ -626,7 +626,7 @@ private:
     ComPtr<IDWriteTextFormat> titleFormat_;
     ComPtr<IDWriteTextFormat> captionFormat_;
     std::vector<SpriteAnimation> sprites_;
-}
+};
 
 class App {
     struct MonitorDescriptor {
