@@ -1460,6 +1460,7 @@ private:
 
     LRESULT Handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (hwnd == hwnd_) return HandleManager(msg, wp, lp);
+        if (hwnd == settingsHwnd_) return HandleSettings(msg, wp, lp);
         return HandleSurface(hwnd, msg, wp, lp);
     }
 
@@ -1469,7 +1470,8 @@ private:
             const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
             comInitialized_ = SUCCEEDED(comHr);
             if (preview_) {
-                previewRenderer_.Initialize(hwnd_, AssetDirectoryPath(), PanoramaAssetPath());
+                previewRenderer_.Initialize(hwnd_, AssetDirectoryPath(),
+                    SelectedPanoramaAssetPath(), UserPonyDirectoryPath());
                 if (debug_) CreateDebugControls();
                 SetTimer(hwnd_, kTimer, 33, nullptr);
             } else {
@@ -1902,6 +1904,264 @@ private:
         }
     }
 
+    HWND CreateSettingsControl(LPCWSTR className, LPCWSTR caption, DWORD style,
+                               int id, int x, int y, int width, int height) {
+        HWND control = CreateWindowExW(0, className, caption,
+            WS_CHILD | WS_VISIBLE | style, x, y, width, height,
+            settingsHwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+            instance_, nullptr);
+        if (control) {
+            SendMessageW(control, WM_SETFONT,
+                reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+        }
+        return control;
+    }
+
+    void CreateSettingsControls() {
+        fpsComboBoxes_.clear();
+        constexpr int left = 18;
+        constexpr int rowHeight = 62;
+        int y = 16;
+        const std::array<UINT, 14> fpsChoices{
+            0U, 15U, 20U, 24U, 30U, 40U, 48U, 60U,
+            75U, 90U, 120U, 144U, 165U, 240U
+        };
+
+        if (displayMonitors_.empty()) {
+            CreateSettingsControl(L"STATIC", L"Мониторы не обнаружены.",
+                SS_LEFT, 0, left, y, 450, 24);
+            y += 38;
+        }
+
+        for (size_t i = 0; i < displayMonitors_.size(); ++i) {
+            const auto& monitor = displayMonitors_[i];
+            const int width = monitor.screenRect.right - monitor.screenRect.left;
+            const int height = monitor.screenRect.bottom - monitor.screenRect.top;
+            const std::wstring title = L"Экран " + std::to_wstring(i + 1) +
+                L" — " + monitor.deviceName + L"  " +
+                std::to_wstring(width) + L"x" + std::to_wstring(height) +
+                L"  " + std::to_wstring(monitor.refreshHz) + L" Гц";
+            CreateSettingsControl(L"STATIC", title.c_str(), SS_LEFT,
+                0, left, y, 470, 22);
+
+            HWND combo = CreateSettingsControl(L"COMBOBOX", L"",
+                CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+                3100 + static_cast<int>(i), left, y + 24, 230, 250);
+            UINT selectedFps = monitor.configuredFps;
+            int selectedIndex = 0;
+            for (size_t option = 0; option < fpsChoices.size(); ++option) {
+                const UINT fps = fpsChoices[option];
+                const std::wstring label = fps == 0
+                    ? L"Авто — адаптация под нагрузку"
+                    : std::to_wstring(fps) + L" FPS";
+                const LRESULT index = SendMessageW(combo, CB_ADDSTRING, 0,
+                    reinterpret_cast<LPARAM>(label.c_str()));
+                SendMessageW(combo, CB_SETITEMDATA, static_cast<WPARAM>(index),
+                    static_cast<LPARAM>(fps));
+                if (fps == selectedFps) selectedIndex = static_cast<int>(index);
+            }
+            // Preserve a previously stored custom cap even if it is not one
+            // of the preset values shown in the drop-down.
+            if (selectedFps != 0 &&
+                std::find(fpsChoices.begin(), fpsChoices.end(), selectedFps) == fpsChoices.end()) {
+                const std::wstring label = std::to_wstring(selectedFps) + L" FPS";
+                const LRESULT index = SendMessageW(combo, CB_ADDSTRING, 0,
+                    reinterpret_cast<LPARAM>(label.c_str()));
+                SendMessageW(combo, CB_SETITEMDATA, static_cast<WPARAM>(index),
+                    static_cast<LPARAM>(selectedFps));
+                selectedIndex = static_cast<int>(index);
+            }
+            SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(selectedIndex), 0);
+            fpsComboBoxes_.push_back(combo);
+            y += rowHeight;
+        }
+
+        const auto backgroundPath = SelectedPanoramaAssetPath().wstring();
+        const std::wstring backgroundLabel = L"Фон: " + backgroundPath;
+        CreateSettingsControl(L"STATIC", backgroundLabel.c_str(), SS_LEFT,
+            0, left, y + 3, 560, 34);
+        y += 40;
+
+        CreateSettingsControl(L"BUTTON", L"Сохранить FPS", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsApply, left, y, 118, 32);
+        CreateSettingsControl(L"BUTTON", L"Выбрать свой фон…", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsBackground, left + 126, y, 142, 32);
+        CreateSettingsControl(L"BUTTON", L"Добавить GIF-пони…", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsAddPonies, left + 276, y, 142, 32);
+        y += 40;
+        CreateSettingsControl(L"BUTTON", L"Открыть папку Pony Chaos", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsOpenData, left, y, 190, 32);
+        CreateSettingsControl(L"BUTTON", L"Закрыть", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsClose, left + 198, y, 100, 32);
+        SetWindowPos(settingsHwnd_, nullptr, 0, 0, 620, y + 80,
+            SWP_NOMOVE | SWP_NOZORDER);
+    }
+
+    void OpenSettings() {
+        if (settingsHwnd_ && IsWindow(settingsHwnd_)) {
+            ShowWindow(settingsHwnd_, SW_SHOWNORMAL);
+            SetForegroundWindow(settingsHwnd_);
+            return;
+        }
+        settingsHwnd_ = CreateWindowExW(WS_EX_APPWINDOW, kClassName,
+            L"Pony Chaos Desktop — Настройки",
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+            CW_USEDEFAULT, CW_USEDEFAULT, 620, 280,
+            hwnd_, nullptr, instance_, this);
+        if (settingsHwnd_) {
+            ShowWindow(settingsHwnd_, SW_SHOWNORMAL);
+            UpdateWindow(settingsHwnd_);
+        }
+    }
+
+    void ApplyMonitorSettings() {
+        for (size_t i = 0; i < displayMonitors_.size() && i < fpsComboBoxes_.size(); ++i) {
+            const HWND combo = fpsComboBoxes_[i];
+            const LRESULT selected = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+            if (selected == CB_ERR) continue;
+            const UINT fps = static_cast<UINT>(SendMessageW(combo, CB_GETITEMDATA,
+                static_cast<WPARAM>(selected), 0));
+            WriteDisplayFpsSetting(displayMonitors_[i].deviceName, fps);
+        }
+        AttachToDesktop();
+        MessageBoxW(settingsHwnd_, L"Индивидуальные ограничения FPS сохранены.",
+            kAppName, MB_OK | MB_ICONINFORMATION);
+    }
+
+    void ChooseCustomBackground() {
+        std::vector<wchar_t> filename(32768, L'\\0');
+        const wchar_t filter[] =
+            L"Изображения (*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif)\\0"
+            L"*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif\\0"
+            L"Все файлы (*.*)\\0*.*\\0\\0";
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = settingsHwnd_;
+        dialog.lpstrFilter = filter;
+        dialog.lpstrFile = filename.data();
+        dialog.nMaxFile = static_cast<DWORD>(filename.size());
+        dialog.lpstrTitle = L"Выбери фоновое изображение";
+        dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (!GetOpenFileNameW(&dialog)) return;
+
+        const std::filesystem::path source(filename.data());
+        const auto folder = UserBackgroundDirectoryPath();
+        if (folder.empty()) {
+            MessageBoxW(settingsHwnd_, L"Не удалось открыть папку пользовательских фонов.",
+                kAppName, MB_OK | MB_ICONERROR);
+            return;
+        }
+        const auto destination = folder / (L"background" + source.extension().wstring());
+        std::error_code ec;
+        std::filesystem::copy_file(source, destination,
+            std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec) {
+            MessageBoxW(settingsHwnd_, L"Не удалось скопировать выбранное изображение.",
+                kAppName, MB_OK | MB_ICONERROR);
+            return;
+        }
+        const auto settings = SettingsFilePath();
+        WritePrivateProfileStringW(L"Background", L"Path",
+            destination.c_str(), settings.c_str());
+        AttachToDesktop();
+        MessageBoxW(settingsHwnd_, L"Свой фон применён. Он сохранён отдельно от файлов программы.",
+            kAppName, MB_OK | MB_ICONINFORMATION);
+    }
+
+    void ImportPonyGifs() {
+        std::vector<wchar_t> buffer(65536, L'\\0');
+        const wchar_t filter[] = L"GIF-анимации (*.gif)\\0*.gif\\0Все файлы (*.*)\\0*.*\\0\\0";
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = settingsHwnd_;
+        dialog.lpstrFilter = filter;
+        dialog.lpstrFile = buffer.data();
+        dialog.nMaxFile = static_cast<DWORD>(buffer.size());
+        dialog.lpstrTitle = L"Добавить одну или несколько GIF-анимаций пони";
+        dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
+            OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_NOCHANGEDIR;
+        if (!GetOpenFileNameW(&dialog)) return;
+
+        std::vector<std::filesystem::path> sources;
+        const std::wstring first(buffer.data());
+        const wchar_t* cursor = buffer.data() + first.size() + 1;
+        if (*cursor == L'\\0') {
+            sources.emplace_back(first);
+        } else {
+            const std::filesystem::path folder(first);
+            while (*cursor != L'\\0') {
+                const std::wstring filename(cursor);
+                sources.push_back(folder / filename);
+                cursor += filename.size() + 1;
+            }
+        }
+
+        const auto folder = UserPonyDirectoryPath();
+        if (folder.empty()) {
+            MessageBoxW(settingsHwnd_, L"Не удалось создать папку пользовательских пони.",
+                kAppName, MB_OK | MB_ICONERROR);
+            return;
+        }
+        size_t copied = 0;
+        for (const auto& source : sources) {
+            if (source.extension() != L".gif" && source.extension() != L".GIF") continue;
+            std::error_code ec;
+            const auto destination = folder / source.filename();
+            std::filesystem::copy_file(source, destination,
+                std::filesystem::copy_options::overwrite_existing, ec);
+            if (!ec) ++copied;
+        }
+        if (copied > 0) AttachToDesktop();
+        const std::wstring message = L"Добавлено GIF-файлов: " + std::to_wstring(copied) +
+            L". Пользовательские пони сохранены в LocalAppData\\PonyChaos\\ponies.";
+        MessageBoxW(settingsHwnd_, message.c_str(), kAppName, MB_OK | MB_ICONINFORMATION);
+    }
+
+    void OpenUserDataFolder() {
+        const auto folder = UserDataDirectoryPath();
+        if (folder.empty()) return;
+        ShellExecuteW(settingsHwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    LRESULT HandleSettings(UINT msg, WPARAM wp, LPARAM lp) {
+        switch (msg) {
+        case WM_CREATE:
+            CreateSettingsControls();
+            return 0;
+        case WM_COMMAND:
+            switch (LOWORD(wp)) {
+            case kSettingsApply:
+                ApplyMonitorSettings();
+                return 0;
+            case kSettingsBackground:
+                ChooseCustomBackground();
+                return 0;
+            case kSettingsAddPonies:
+                ImportPonyGifs();
+                return 0;
+            case kSettingsOpenData:
+                OpenUserDataFolder();
+                return 0;
+            case kSettingsClose:
+                DestroyWindow(settingsHwnd_);
+                return 0;
+            default:
+                break;
+            }
+            break;
+        case WM_CLOSE:
+            DestroyWindow(settingsHwnd_);
+            return 0;
+        case WM_DESTROY:
+            settingsHwnd_ = nullptr;
+            fpsComboBoxes_.clear();
+            return 0;
+        default:
+            break;
+        }
+        return DefWindowProcW(settingsHwnd_, msg, wp, lp);
+    }
+
     void TrayMenu(LPARAM event) {
         if (event != WM_RBUTTONUP && event != WM_CONTEXTMENU && event != WM_LBUTTONUP) return;
         POINT p{};
@@ -1912,6 +2172,7 @@ private:
             userPaused_ ? L"Продолжить анимацию" : L"Приостановить анимацию");
         AppendMenuW(menu, MF_STRING | (StartupEnabled() ? MF_CHECKED : MF_UNCHECKED),
             kStartupCommand, L"Запускать вместе с Windows");
+        AppendMenuW(menu, MF_STRING, kSettingsCommand, L"Настройки");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, kExitCommand, L"Выход");
         SetForegroundWindow(hwnd_);
@@ -1924,6 +2185,8 @@ private:
             UpdatePause();
         } else if (selected == kStartupCommand) {
             SetStartup(!StartupEnabled());
+        } else if (selected == kSettingsCommand) {
+            OpenSettings();
         } else if (selected == kExitCommand) {
             DestroyWindow(hwnd_);
         }
@@ -1931,6 +2194,9 @@ private:
 
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
+    HWND settingsHwnd_ = nullptr;
+    std::vector<MonitorDescriptor> displayMonitors_;
+    std::vector<HWND> fpsComboBoxes_;
     bool preview_ = false;
     bool debug_ = false;
     bool draggingDebugLine_ = false;
