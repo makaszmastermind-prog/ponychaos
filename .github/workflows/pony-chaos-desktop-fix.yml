@@ -64,6 +64,7 @@ jobs:
           cd /d "%~dp0"
           start "" "%~dp0PonyChaosDesktop.exe" --debug
           '@ | Set-Content -Encoding Ascii "$package/PonyChaosDesktop-Debug.bat"
+          python -m pip install --disable-pip-version-check Pillow
           @'
           from pathlib import Path
           from PIL import Image
