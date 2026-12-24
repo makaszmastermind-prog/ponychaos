@@ -315,10 +315,10 @@ private:
 
     void DrawCity(D2D1_SIZE_F s) {
         const float base=s.height*0.94f;
-        constexpr std::array<float,13> far{{.18f,.23f,.16f,.26f,.20f,.30f,.17f,.25f,.19f,.28f,.17f,.22f,.18f}};
-        const float fw=s.width/static_cast<float>(far.size());
-        for (size_t i=0;i<far.size();++i) {
-            const float left=static_cast<float>(i)*fw-3, top=base-s.height*far[i];
+        constexpr std::array<float,13> distantHeights{{.18f,.23f,.16f,.26f,.20f,.30f,.17f,.25f,.19f,.28f,.17f,.22f,.18f}};
+        const float fw=s.width/static_cast<float>(distantHeights.size());
+        for (size_t i=0;i<distantHeights.size();++i) {
+            const float left=static_cast<float>(i)*fw-3, top=base-s.height*distantHeights[i];
             Fill(D2D1::RectF(left,top,left+fw+7,s.height), i%2?C(49,75,117):C(43,67,107));
         }
 
