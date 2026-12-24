@@ -4,6 +4,7 @@
 #define NOMINMAX
 
 #include <windows.h>
+#include "monitor_layout.h"
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <d2d1.h>
@@ -17,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -156,117 +158,27 @@ public:
         }
     }
 
-    void Draw(HWND hwnd, float seconds, bool paused) {
+    void Draw(HWND hwnd, float seconds, bool paused,
+              unsigned int screenNumber, unsigned int screenCount, unsigned int fps) {
         if (!target_ && FAILED(CreateTarget(hwnd))) return;
 
         target_->BeginDraw();
         target_->SetTransform(D2D1::Matrix3x2F::Identity());
-        const D2D1_SIZE_F targetSize = target_->GetSize();
-        const auto viewports = FindMonitorViewports(hwnd, targetSize);
 
-        // Render one complete scene inside each physical display rectangle.
-        // This keeps vertically stacked and side-by-side monitors independent.
-        for (size_t i = 0; i < viewports.size(); ++i) {
-            const auto& viewport = viewports[i];
-            target_->SetTransform(D2D1::Matrix3x2F::Identity());
-            target_->PushAxisAlignedClip(viewport.clip, D2D1_ANTIALIAS_MODE_ALIASED);
-            target_->SetTransform(D2D1::Matrix3x2F::Translation(viewport.left, viewport.top));
-
-            const D2D1_SIZE_F sceneSize{ viewport.width, viewport.height };
-            const float sceneTime = seconds + static_cast<float>(i) * 2.7f;
-            DrawSky(sceneSize, sceneTime);
-            DrawClouds(sceneSize, sceneTime);
-            DrawCity(sceneSize);
-            DrawPony(sceneSize, sceneTime);
-            DrawFooter(sceneSize, paused, static_cast<unsigned int>(i + 1),
-                       static_cast<unsigned int>(viewports.size()));
-
-            target_->SetTransform(D2D1::Matrix3x2F::Identity());
-            target_->PopAxisAlignedClip();
-        }
+        // Every monitor owns a separate HWND and render target. The scene uses
+        // this target's local dimensions only; it is never laid out over a
+        // combined virtual-desktop canvas.
+        const D2D1_SIZE_F sceneSize = target_->GetSize();
+        DrawSky(sceneSize, seconds);
+        DrawClouds(sceneSize, seconds);
+        DrawCity(sceneSize);
+        DrawPony(sceneSize, seconds);
+        DrawFooter(sceneSize, paused, screenNumber, screenCount, fps);
 
         if (target_->EndDraw() == D2DERR_RECREATE_TARGET) ReleaseTarget();
     }
 
 private:
-    struct MonitorViewport {
-        float left = 0.0f;
-        float top = 0.0f;
-        float width = 0.0f;
-        float height = 0.0f;
-        D2D1_RECT_F clip{};
-    };
-
-    struct MonitorEnumContext {
-        HWND hwnd = nullptr;
-        std::vector<MonitorViewport>* viewports = nullptr;
-    };
-
-    static BOOL CALLBACK CollectMonitorViewport(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
-        auto* context = reinterpret_cast<MonitorEnumContext*>(data);
-        MONITORINFO info{};
-        info.cbSize = sizeof(info);
-        if (!GetMonitorInfoW(monitor, &info)) return TRUE;
-
-        // Convert monitor corners from physical screen coordinates into this
-        // wallpaper window's client coordinates. MapWindowPoints also handles
-        // monitors positioned above/left of the primary display.
-        POINT monitorCorners[2]{
-            { info.rcMonitor.left, info.rcMonitor.top },
-            { info.rcMonitor.right, info.rcMonitor.bottom }
-        };
-        SetLastError(ERROR_SUCCESS);
-        const int mapped = MapWindowPoints(nullptr, context->hwnd, monitorCorners, 2);
-        if (mapped == 0 && GetLastError() != ERROR_SUCCESS) return TRUE;
-
-        const POINT topLeft = monitorCorners[0];
-        const POINT bottomRight = monitorCorners[1];
-
-        RECT client{};
-        if (!GetClientRect(context->hwnd, &client)) return TRUE;
-        RECT clipped{
-            std::max<LONG>(0, topLeft.x),
-            std::max<LONG>(0, topLeft.y),
-            std::min<LONG>(client.right, bottomRight.x),
-            std::min<LONG>(client.bottom, bottomRight.y)
-        };
-        if (clipped.right <= clipped.left || clipped.bottom <= clipped.top) return TRUE;
-
-        MonitorViewport viewport;
-        viewport.left = static_cast<float>(clipped.left);
-        viewport.top = static_cast<float>(clipped.top);
-        viewport.width = static_cast<float>(clipped.right - clipped.left);
-        viewport.height = static_cast<float>(clipped.bottom - clipped.top);
-        viewport.clip = D2D1::RectF(
-            viewport.left,
-            viewport.top,
-            viewport.left + viewport.width,
-            viewport.top + viewport.height);
-        context->viewports->push_back(viewport);
-        return TRUE;
-    }
-
-    std::vector<MonitorViewport> FindMonitorViewports(HWND hwnd, D2D1_SIZE_F targetSize) {
-        std::vector<MonitorViewport> result;
-        MonitorEnumContext context{ hwnd, &result };
-        EnumDisplayMonitors(nullptr, nullptr, CollectMonitorViewport,
-                            reinterpret_cast<LPARAM>(&context));
-
-        if (result.empty()) {
-            MonitorViewport fallback;
-            fallback.width = targetSize.width;
-            fallback.height = targetSize.height;
-            fallback.clip = D2D1::RectF(0.0f, 0.0f, targetSize.width, targetSize.height);
-            result.push_back(fallback);
-        }
-
-        std::sort(result.begin(), result.end(), [](const MonitorViewport& a, const MonitorViewport& b) {
-            if (std::abs(a.top - b.top) > 1.0f) return a.top < b.top;
-            return a.left < b.left;
-        });
-        return result;
-    }
-
     HRESULT CreateTarget(HWND hwnd) {
         RECT rc{};
         GetClientRect(hwnd, &rc);
@@ -486,7 +398,8 @@ private:
         Ellipse(x+28*u,y-15*u,2*u,2*u,C(30,38,56));
     }
 
-    void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int screenNumber, unsigned int screenCount) {
+    void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int screenNumber,
+                    unsigned int screenCount, unsigned int fps) {
         if (titleFormat_) {
             const auto title=D2D1::RectF(0,s.height*.055f,s.width,s.height*.055f+42);
             brush_->SetColor(C(238,244,255,230));
@@ -496,7 +409,8 @@ private:
             const std::wstring caption = paused
                 ? L"АНИМАЦИЯ ПРИОСТАНОВЛЕНА"
                 : L"ЭКРАН " + std::to_wstring(screenNumber) + L"/" +
-                  std::to_wstring(screenCount) + L"  •  LIVE DESKTOP SCENE  •  30 FPS";
+                  std::to_wstring(screenCount) + L"  •  " +
+                  std::to_wstring(fps) + L" FPS";
             const auto footer=D2D1::RectF(0,s.height*.91f,s.width,s.height*.91f+28);
             brush_->SetColor(C(206,221,245,180));
             target_->DrawText(caption.c_str(),static_cast<UINT32>(caption.size()),
@@ -516,37 +430,64 @@ private:
 };
 
 class App {
+    struct MonitorDescriptor {
+        HMONITOR handle = nullptr;
+        RECT screenRect{};
+        UINT refreshHz = 60;
+        UINT targetFps = 30;
+        UINT timerIntervalMs = 33;
+    };
+
+    struct Surface {
+        HWND hwnd = nullptr;
+        HMONITOR monitor = nullptr;
+        RECT screenRect{};
+        std::unique_ptr<Renderer> renderer;
+        ULONGLONG startTime = 0;
+        float phaseOffset = 0.0f;
+        UINT fps = 30;
+        UINT timerIntervalMs = 33;
+    };
+
+    struct MonitorCollection {
+        std::vector<MonitorDescriptor>* monitors = nullptr;
+    };
+
 public:
     explicit App(bool preview) : preview_(preview) {}
 
     int Run(HINSTANCE instance) {
-        instance_=instance;
+        instance_ = instance;
         WNDCLASSEXW wc{};
-        wc.cbSize=sizeof(wc);
-        wc.style=CS_HREDRAW|CS_VREDRAW;
-        wc.lpfnWndProc=WndProc;
-        wc.hInstance=instance_;
-        wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-        wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
-        wc.lpszClassName=kClassName;
-        if (!RegisterClassExW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return 1;
+        wc.cbSize = sizeof(wc);
+        wc.style = CS_HREDRAW | CS_VREDRAW;
+        wc.lpfnWndProc = WndProc;
+        wc.hInstance = instance_;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        wc.lpszClassName = kClassName;
+        if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return 1;
 
-        hwnd_=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,kClassName,kAppName,
-            preview_?WS_OVERLAPPEDWINDOW:WS_POPUP,CW_USEDEFAULT,CW_USEDEFAULT,
-            preview_?1100:1,preview_?720:1,nullptr,nullptr,instance_,this);
+        const DWORD style = preview_ ? WS_OVERLAPPEDWINDOW : WS_POPUP;
+        const int x = preview_ ? CW_USEDEFAULT : -32000;
+        const int y = preview_ ? CW_USEDEFAULT : -32000;
+        const int width = preview_ ? 1100 : 1;
+        const int height = preview_ ? 720 : 1;
+
+        hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClassName, kAppName,
+            style, x, y, width, height, nullptr, nullptr, instance_, this);
         if (!hwnd_) return 2;
 
         if (preview_) {
-            ShowWindow(hwnd_,SW_SHOW);
+            ShowWindow(hwnd_, SW_SHOW);
             UpdateWindow(hwnd_);
         } else {
             AttachToDesktop();
-            ShowWindow(hwnd_,SW_SHOWNOACTIVATE);
             AddTrayIcon();
         }
 
         MSG msg{};
-        while (GetMessageW(&msg,nullptr,0,0)>0) {
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -555,192 +496,349 @@ public:
     }
 
 private:
-    static LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
-        App* self=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
-        if (msg==WM_NCCREATE) {
-            const auto* cs=reinterpret_cast<const CREATESTRUCTW*>(lp);
-            self=static_cast<App*>(cs->lpCreateParams);
-            SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));
-            self->hwnd_=hwnd;
+    static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        App* self = reinterpret_cast<App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (msg == WM_NCCREATE) {
+            const auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lp);
+            self = static_cast<App*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+            if (self && !self->hwnd_) self->hwnd_ = hwnd;
         }
-        return self?self->Handle(msg,wp,lp):DefWindowProcW(hwnd,msg,wp,lp);
+        return self ? self->Handle(hwnd, msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
     }
 
-    LRESULT Handle(UINT msg,WPARAM wp,LPARAM lp) {
+    Surface* FindSurface(HWND hwnd) {
+        for (auto& surface : surfaces_) {
+            if (surface && surface->hwnd == hwnd) return surface.get();
+        }
+        return nullptr;
+    }
+
+    size_t SurfaceIndex(HWND hwnd) const {
+        for (size_t i = 0; i < surfaces_.size(); ++i) {
+            if (surfaces_[i] && surfaces_[i]->hwnd == hwnd) return i;
+        }
+        return 0;
+    }
+
+    static BOOL CALLBACK CollectMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
+        auto* collection = reinterpret_cast<MonitorCollection*>(data);
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
+        if (!GetMonitorInfoW(monitor, &info)) return TRUE;
+
+        MonitorDescriptor item;
+        item.handle = monitor;
+        item.screenRect = info.rcMonitor;
+
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        if (EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) &&
+            (mode.dmFields & DM_DISPLAYFREQUENCY) &&
+            mode.dmDisplayFrequency >= 30 && mode.dmDisplayFrequency <= 360) {
+            item.refreshHz = mode.dmDisplayFrequency;
+        }
+
+        // Match a conservative divisor of each display's refresh rate:
+        // 144 Hz -> 48 FPS, 60 Hz -> 30 FPS. Keep the animated desktop light.
+        item.targetFps = std::clamp(item.refreshHz / 3U, 30U, 60U);
+        item.timerIntervalMs = std::max(1U, 1000U / item.targetFps);
+        collection->monitors->push_back(item);
+        return TRUE;
+    }
+
+    LRESULT Handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        if (hwnd == hwnd_) return HandleManager(msg, wp, lp);
+        return HandleSurface(hwnd, msg, wp, lp);
+    }
+
+    LRESULT HandleManager(UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
-        case WM_CREATE:
-            CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-            renderer_.Initialize(hwnd_,PonyAssetPath());
-            SetTimer(hwnd_,kTimer,33,nullptr);
+        case WM_CREATE: {
+            const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            comInitialized_ = SUCCEEDED(comHr);
+            if (preview_) {
+                previewRenderer_.Initialize(hwnd_, PonyAssetPath());
+                SetTimer(hwnd_, kTimer, 33, nullptr);
+            } else {
+                SetTimer(hwnd_, kManagerTimer, 250, nullptr);
+            }
             return 0;
+        }
         case WM_TIMER:
-            UpdatePause();
-            if (!paused_) InvalidateRect(hwnd_,nullptr,FALSE);
+            if (preview_) {
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            } else {
+                UpdatePause();
+            }
             return 0;
         case WM_PAINT: {
             PAINTSTRUCT ps{};
-            BeginPaint(hwnd_,&ps);
-            renderer_.EnsureTarget(hwnd_);
-            const float elapsed=static_cast<float>(GetTickCount64()-startTime_)/1000.0f;
-            renderer_.Draw(hwnd_,elapsed,paused_);
-            EndPaint(hwnd_,&ps);
+            BeginPaint(hwnd_, &ps);
+            if (preview_) {
+                previewRenderer_.EnsureTarget(hwnd_);
+                const float elapsed = static_cast<float>(GetTickCount64() - startTime_) / 1000.0f;
+                previewRenderer_.Draw(hwnd_, elapsed, false, 1, 1, 30);
+            }
+            EndPaint(hwnd_, &ps);
             return 0;
         }
         case WM_ERASEBKGND:
             return 1;
         case WM_SIZE:
-            renderer_.Resize(LOWORD(lp),HIWORD(lp));
+            if (preview_) previewRenderer_.Resize(LOWORD(lp), HIWORD(lp));
             return 0;
         case WM_DISPLAYCHANGE:
             if (!preview_) AttachToDesktop();
             return 0;
         case WM_POWERBROADCAST:
-            if (wp==PBT_APMSUSPEND) systemPaused_=true;
-            if (wp==PBT_APMRESUMEAUTOMATIC || wp==PBT_APMRESUMESUSPEND) systemPaused_=false;
-            UpdatePause();
+            if (!preview_) {
+                if (wp == PBT_APMSUSPEND) systemPaused_ = true;
+                if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) systemPaused_ = false;
+                UpdatePause();
+            }
             return TRUE;
-        case WM_MOUSEACTIVATE:
-            return MA_NOACTIVATE;
-        case WM_NCHITTEST:
-            if (!preview_) return HTTRANSPARENT;
-            break;
         case WM_CLOSE:
             DestroyWindow(hwnd_);
             return 0;
         case WM_DESTROY:
-            KillTimer(hwnd_,kTimer);
+            KillTimer(hwnd_, kTimer);
+            KillTimer(hwnd_, kManagerTimer);
+            DestroySurfaces();
             RemoveTrayIcon();
+            if (comInitialized_) CoUninitialize();
             PostQuitMessage(0);
-            CoUninitialize();
             return 0;
         default:
-            if (msg==kTrayMessage) { TrayMenu(lp); return 0; }
+            if (msg == kTrayMessage) {
+                TrayMenu(lp);
+                return 0;
+            }
             break;
         }
-        return DefWindowProcW(hwnd_,msg,wp,lp);
+        return DefWindowProcW(hwnd_, msg, wp, lp);
+    }
+
+    LRESULT HandleSurface(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        Surface* surface = FindSurface(hwnd);
+        switch (msg) {
+        case WM_TIMER:
+            if (surface && !paused_) InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            BeginPaint(hwnd, &ps);
+            if (surface && surface->renderer) {
+                surface->renderer->EnsureTarget(hwnd);
+                const float elapsed =
+                    static_cast<float>(GetTickCount64() - surface->startTime) / 1000.0f;
+                surface->renderer->Draw(hwnd, elapsed + surface->phaseOffset, paused_,
+                    static_cast<unsigned int>(SurfaceIndex(hwnd) + 1),
+                    static_cast<unsigned int>(surfaces_.size()), surface->fps);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_SIZE:
+            if (surface && surface->renderer) {
+                surface->renderer->Resize(LOWORD(lp), HIWORD(lp));
+            }
+            return 0;
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;
+        case WM_NCHITTEST:
+            return HTTRANSPARENT;
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            KillTimer(hwnd, kTimer);
+            return 0;
+        default:
+            break;
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+
+    void DestroySurfaces() {
+        for (auto& surface : surfaces_) {
+            if (surface && surface->hwnd && IsWindow(surface->hwnd)) {
+                DestroyWindow(surface->hwnd);
+            }
+        }
+        surfaces_.clear();
     }
 
     void AttachToDesktop() {
-        HWND host=FindWallpaperHost();
+        if (preview_) return;
+        HWND host = FindWallpaperHost();
         if (!host) return;
-        SetParent(hwnd_,host);
-        LONG_PTR style=GetWindowLongPtrW(hwnd_,GWL_STYLE);
-        style&=~static_cast<LONG_PTR>(WS_POPUP|WS_CAPTION|WS_THICKFRAME);
-        style|=WS_CHILD|WS_VISIBLE;
-        SetWindowLongPtrW(hwnd_,GWL_STYLE,style);
 
-        // Size the child to the full virtual desktop, not merely to the
-        // selected WorkerW's client rectangle (which can describe only one
-        // display on some Explorer layouts).
-        const int virtualLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        const int virtualTop = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        int virtualWidth = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        int virtualHeight = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        DestroySurfaces();
 
-        POINT desktopCorners[2]{
-            { virtualLeft, virtualTop },
-            { virtualLeft + virtualWidth, virtualTop + virtualHeight }
-        };
+        std::vector<MonitorDescriptor> monitors;
+        MonitorCollection collection{ &monitors };
+        EnumDisplayMonitors(nullptr, nullptr, CollectMonitor,
+                            reinterpret_cast<LPARAM>(&collection));
+        std::sort(monitors.begin(), monitors.end(),
+            [](const MonitorDescriptor& a, const MonitorDescriptor& b) {
+                if (a.screenRect.top != b.screenRect.top) {
+                    return a.screenRect.top < b.screenRect.top;
+                }
+                return a.screenRect.left < b.screenRect.left;
+            });
+        if (monitors.empty()) return;
+
+        // Parent client origin expressed in physical screen coordinates.
+        // Each physical display gets one child window positioned only over its
+        // own rectangle; there is no full-virtual-screen wallpaper surface.
+        POINT parentOriginOnScreen{ 0, 0 };
         SetLastError(ERROR_SUCCESS);
-        const int mapped = MapWindowPoints(nullptr, host, desktopCorners, 2);
-        if (mapped == 0 && GetLastError() != ERROR_SUCCESS) {
-            RECT hostClient{};
-            GetClientRect(host, &hostClient);
-            desktopCorners[0] = POINT{ 0, 0 };
-            desktopCorners[1] = POINT{ hostClient.right, hostClient.bottom };
+        const int mapped = MapWindowPoints(host, nullptr, &parentOriginOnScreen, 1);
+        if (mapped == 0 && GetLastError() != ERROR_SUCCESS) return;
+
+        for (size_t i = 0; i < monitors.size(); ++i) {
+            const auto& monitor = monitors[i];
+            const RECT childRect = PonyScreenRectToParentClient(
+                monitor.screenRect, parentOriginOnScreen);
+            if (!PonyRectIsValid(childRect)) continue;
+
+            auto surface = std::make_unique<Surface>();
+            surface->monitor = monitor.handle;
+            surface->screenRect = monitor.screenRect;
+            surface->fps = monitor.targetFps;
+            surface->timerIntervalMs = monitor.timerIntervalMs;
+            surface->phaseOffset = static_cast<float>(i) * 2.7f;
+            surfaces_.push_back(std::move(surface));
+            Surface* current = surfaces_.back().get();
+
+            const int width = childRect.right - childRect.left;
+            const int height = childRect.bottom - childRect.top;
+            HWND child = CreateWindowExW(WS_EX_NOACTIVATE, kClassName, kAppName,
+                WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                childRect.left, childRect.top, width, height,
+                host, nullptr, instance_, this);
+            if (!child) {
+                surfaces_.pop_back();
+                continue;
+            }
+
+            current->hwnd = child;
+            current->renderer = std::make_unique<Renderer>();
+            const HRESULT initHr = current->renderer->Initialize(child, PonyAssetPath());
+            if (FAILED(initHr)) {
+                DestroyWindow(child);
+                surfaces_.pop_back();
+                continue;
+            }
+
+            current->startTime = GetTickCount64();
+            SetTimer(child, kTimer, current->timerIntervalMs, nullptr);
+            SetWindowPos(child, HWND_BOTTOM, childRect.left, childRect.top,
+                width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
 
-        const int x = desktopCorners[0].x;
-        const int y = desktopCorners[0].y;
-        const int w = std::max<LONG>(1, desktopCorners[1].x - desktopCorners[0].x);
-        const int h = std::max<LONG>(1, desktopCorners[1].y - desktopCorners[0].y);
-        SetWindowPos(hwnd_, HWND_BOTTOM, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        renderer_.Resize(static_cast<UINT>(w), static_cast<UINT>(h));
+        UpdatePause();
     }
 
     void UpdatePause() {
-        const bool full=!preview_ && IsFullscreenApp(hwnd_);
-        const bool shouldPause=userPaused_||systemPaused_||full;
-        if (paused_!=shouldPause) {
-            paused_=shouldPause;
-            InvalidateRect(hwnd_,nullptr,FALSE);
+        const bool full = !preview_ && IsFullscreenApp(hwnd_);
+        const bool shouldPause = userPaused_ || systemPaused_ || full;
+        const bool changed = paused_ != shouldPause;
+        paused_ = shouldPause;
+
+        for (auto& surface : surfaces_) {
+            if (!surface || !surface->hwnd) continue;
+            SetTimer(surface->hwnd, kTimer,
+                paused_ ? 1000U : surface->timerIntervalMs, nullptr);
+            if (changed) InvalidateRect(surface->hwnd, nullptr, FALSE);
         }
-        SetTimer(hwnd_,kTimer,paused_?1000U:33U,nullptr);
     }
 
     bool StartupEnabled() const {
-        HKEY key=nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                          0,KEY_QUERY_VALUE,&key)!=ERROR_SUCCESS) return false;
-        const LONG result=RegQueryValueExW(key,kRunValue,nullptr,nullptr,nullptr,nullptr);
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                          0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return false;
+        const LONG result = RegQueryValueExW(key, kRunValue, nullptr, nullptr, nullptr, nullptr);
         RegCloseKey(key);
-        return result==ERROR_SUCCESS;
+        return result == ERROR_SUCCESS;
     }
 
     void SetStartup(bool enabled) {
-        HKEY key=nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                          0,KEY_SET_VALUE,&key)!=ERROR_SUCCESS) return;
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                          0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) return;
         if (enabled) {
-            const std::wstring command=L"\""+ExePath()+L"\"";
-            RegSetValueExW(key,kRunValue,0,REG_SZ,
+            const std::wstring command = L"\\"" + ExePath() + L"\\"";
+            RegSetValueExW(key, kRunValue, 0, REG_SZ,
                 reinterpret_cast<const BYTE*>(command.c_str()),
-                static_cast<DWORD>((command.size()+1)*sizeof(wchar_t)));
+                static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
         } else {
-            RegDeleteValueW(key,kRunValue);
+            RegDeleteValueW(key, kRunValue);
         }
         RegCloseKey(key);
     }
 
     void AddTrayIcon() {
-        tray_={};
-        tray_.cbSize=sizeof(tray_);
-        tray_.hWnd=hwnd_;
-        tray_.uID=1;
-        tray_.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;
-        tray_.uCallbackMessage=kTrayMessage;
-        tray_.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
-        wcscpy_s(tray_.szTip,kAppName);
-        trayAdded_=Shell_NotifyIconW(NIM_ADD,&tray_)==TRUE;
+        tray_ = {};
+        tray_.cbSize = sizeof(tray_);
+        tray_.hWnd = hwnd_;
+        tray_.uID = 1;
+        tray_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        tray_.uCallbackMessage = kTrayMessage;
+        tray_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        wcscpy_s(tray_.szTip, kAppName);
+        trayAdded_ = Shell_NotifyIconW(NIM_ADD, &tray_) == TRUE;
     }
 
     void RemoveTrayIcon() {
         if (trayAdded_) {
-            Shell_NotifyIconW(NIM_DELETE,&tray_);
-            trayAdded_=false;
+            Shell_NotifyIconW(NIM_DELETE, &tray_);
+            trayAdded_ = false;
         }
     }
 
     void TrayMenu(LPARAM event) {
-        if (event!=WM_RBUTTONUP && event!=WM_CONTEXTMENU && event!=WM_LBUTTONUP) return;
+        if (event != WM_RBUTTONUP && event != WM_CONTEXTMENU && event != WM_LBUTTONUP) return;
         POINT p{};
         GetCursorPos(&p);
-        HMENU menu=CreatePopupMenu();
+        HMENU menu = CreatePopupMenu();
         if (!menu) return;
-        AppendMenuW(menu,MF_STRING,kPauseCommand,userPaused_?L"Продолжить анимацию":L"Приостановить анимацию");
-        AppendMenuW(menu,MF_STRING|(StartupEnabled()?MF_CHECKED:MF_UNCHECKED),
-                    kStartupCommand,L"Запускать вместе с Windows");
-        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-        AppendMenuW(menu,MF_STRING,kExitCommand,L"Выход");
+        AppendMenuW(menu, MF_STRING, kPauseCommand,
+            userPaused_ ? L"Продолжить анимацию" : L"Приостановить анимацию");
+        AppendMenuW(menu, MF_STRING | (StartupEnabled() ? MF_CHECKED : MF_UNCHECKED),
+            kStartupCommand, L"Запускать вместе с Windows");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, kExitCommand, L"Выход");
         SetForegroundWindow(hwnd_);
-        const UINT selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NONOTIFY,
-                                           p.x,p.y,0,hwnd_,nullptr);
+        const UINT selected = TrackPopupMenu(menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, hwnd_, nullptr);
         DestroyMenu(menu);
-        if (selected==kPauseCommand) { userPaused_=!userPaused_; UpdatePause(); }
-        else if (selected==kStartupCommand) SetStartup(!StartupEnabled());
-        else if (selected==kExitCommand) DestroyWindow(hwnd_);
+
+        if (selected == kPauseCommand) {
+            userPaused_ = !userPaused_;
+            UpdatePause();
+        } else if (selected == kStartupCommand) {
+            SetStartup(!StartupEnabled());
+        } else if (selected == kExitCommand) {
+            DestroyWindow(hwnd_);
+        }
     }
 
-    HINSTANCE instance_=nullptr;
-    HWND hwnd_=nullptr;
-    bool preview_=false;
-    bool userPaused_=false;
-    bool systemPaused_=false;
-    bool paused_=false;
-    bool trayAdded_=false;
-    ULONGLONG startTime_=GetTickCount64();
+    HINSTANCE instance_ = nullptr;
+    HWND hwnd_ = nullptr;
+    bool preview_ = false;
+    bool userPaused_ = false;
+    bool systemPaused_ = false;
+    bool paused_ = false;
+    bool trayAdded_ = false;
+    bool comInitialized_ = false;
+    ULONGLONG startTime_ = GetTickCount64();
     NOTIFYICONDATAW tray_{};
-    Renderer renderer_;
+    Renderer previewRenderer_;
+    std::vector<std::unique_ptr<Surface>> surfaces_;
 };
 }
 
