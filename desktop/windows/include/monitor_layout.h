@@ -20,3 +20,13 @@ inline bool PonyRectanglesOverlap(const RECT& a, const RECT& b) {
     return a.left < b.right && b.left < a.right &&
            a.top < b.bottom && b.top < a.bottom;
 }
+
+inline bool PonyRectContainsRect(const RECT& outer, const RECT& inner) {
+    return outer.left <= inner.left && outer.top <= inner.top &&
+           outer.right >= inner.right && outer.bottom >= inner.bottom;
+}
+
+inline bool PonySameRect(const RECT& a, const RECT& b) {
+    return a.left == b.left && a.top == b.top &&
+           a.right == b.right && a.bottom == b.bottom;
+}
