@@ -1542,9 +1542,12 @@ private:
         // Auto starts conservatively at one third of the monitor refresh rate.
         // If the render thread cannot keep up, it lowers this monitor's cap
         // independently; manual values remain untouched.
-        const UINT automaticCap = std::clamp(item.refreshHz / 3U, 30U, 60U);
-        item.targetFps = item.configuredFps == 0
-            ? automaticCap : item.configuredFps;
+        const UINT activeRefreshCap = std::clamp(item.refreshHz, 15U, 240U);
+        // No setting means follow the monitor's active refresh rate.
+        // Auto is used only when the user explicitly selects FPS = 0.
+        item.targetFps = (item.configuredFps == kFpsNotConfigured ||
+                          item.configuredFps == 0)
+            ? activeRefreshCap : item.configuredFps;
         item.timerIntervalMs = std::max(1U, (1000U + item.targetFps - 1U) / item.targetFps);
         collection->monitors->push_back(item);
         return TRUE;
@@ -1874,7 +1877,7 @@ private:
             surface->screenRect = monitor.screenRect;
             surface->deviceName = monitor.deviceName;
             surface->fps = monitor.targetFps;
-            surface->autoCeilingFps = std::clamp(monitor.refreshHz / 3U, 30U, 60U);
+            surface->autoCeilingFps = std::clamp(monitor.refreshHz, 15U, 240U);
             surface->autoFps = monitor.configuredFps == 0;
             surface->timerIntervalMs = monitor.timerIntervalMs;
             surface->phaseOffset = static_cast<float>(i) * 2.7f;
@@ -2045,7 +2048,9 @@ private:
             HWND combo = CreateSettingsControl(L"COMBOBOX", L"",
                 CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP | ES_AUTOHSCROLL,
                 3100 + static_cast<int>(i), left, y + 24, 230, 250);
-            UINT selectedFps = monitor.configuredFps;
+            UINT selectedFps = monitor.configuredFps == kFpsNotConfigured
+                ? std::clamp(monitor.refreshHz, 15U, 240U)
+                : monitor.configuredFps;
             int selectedIndex = 0;
             for (size_t option = 0; option < fpsChoices.size(); ++option) {
                 const UINT fps = fpsChoices[option];
@@ -2058,8 +2063,8 @@ private:
                     static_cast<LPARAM>(fps));
                 if (fps == selectedFps) selectedIndex = static_cast<int>(index);
             }
-            // Preserve a previously stored custom cap even if it is not one
-            // of the preset values shown in the drop-down.
+            // Preserve any active display refresh rate or previously stored
+            // custom cap even when it is not one of the common presets.
             if (selectedFps != 0 &&
                 std::find(fpsChoices.begin(), fpsChoices.end(), selectedFps) == fpsChoices.end()) {
                 const std::wstring label = std::to_wstring(selectedFps) + L" FPS";
