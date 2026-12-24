@@ -37,16 +37,17 @@ jobs:
             throw "PonyChaosDesktop.exe was not produced by the CMake build."
           }
 
-          $background = "desktop/windows/assets/panorama.png"
-          if (-not (Test-Path $background)) {
-            throw "Required user-supplied winter panorama was not found: $background"
+          $backgroundBase64 = "desktop/windows/assets/panorama.png.base64"
+          if (-not (Test-Path $backgroundBase64)) {
+            throw "Required user-supplied winter panorama was not found: $backgroundBase64"
           }
 
           $ponyNames = @("pony31.gif", "pony2.gif", "pony10.gif", "pony20.gif", "pony25.gif", "pony30.gif", "pony5.gif")
           $package = "Pony-Chaos-Desktop-v0.1.5-Windows-x64"
           New-Item -ItemType Directory -Force -Path "$package/assets/ponies" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
-          Copy-Item $background "$package/assets/panorama.png"
+          $pngBytes = [Convert]::FromBase64String((Get-Content -Path $backgroundBase64 -Raw).Trim())
+          [IO.File]::WriteAllBytes("$package/assets/panorama.png", $pngBytes)
           foreach ($ponyName in $ponyNames) {
             $ponyPath = "app/src/main/assets/ponies/$ponyName"
             if (-not (Test-Path $ponyPath)) {
