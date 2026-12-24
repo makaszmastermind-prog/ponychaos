@@ -803,12 +803,12 @@ private:
         if (s.width <= 0.0f || s.height <= 0.0f) return;
         const float y = std::clamp(DebugBaselineY(s), 0.0f, s.height);
 
-        // A highly visible, independent calibration band. Its rendering must
-        // never depend on DirectWrite or any optional text resource.
-        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 8.0f), s.width,
-                         std::min(s.height, y + 8.0f)), C(255, 20, 35, 255));
-        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 3.0f), s.width,
-                         std::min(s.height, y + 3.0f)), C(255, 250, 225, 0));
+        // A highly visible, independent calibration band. It is not tied to
+        // DirectWrite: a missing font can never hide the line.
+        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 9.0f), s.width,
+                         std::min(s.height, y + 9.0f)), C(255, 18, 30, 255));
+        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 4.0f), s.width,
+                         std::min(s.height, y + 4.0f)), C(255, 255, 230, 0));
         Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 1.0f), s.width,
                          std::min(s.height, y + 1.0f)), C(255, 255, 255, 255));
     }
