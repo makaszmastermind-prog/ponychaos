@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(PonyChaosDesktop VERSION 0.1.6 LANGUAGES CXX)
+project(PonyChaosDesktop VERSION 0.1.7 LANGUAGES CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "Pony Chaos Desktop currently targets Windows 10/11.")
