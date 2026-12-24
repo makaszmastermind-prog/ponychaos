@@ -5,6 +5,8 @@
 
 #include <windows.h>
 #include <windowsx.h>
+#include <commdlg.h>
+#include <shlobj.h>
 #include "monitor_layout.h"
 #include "scene_motion.h"
 #include <shellapi.h>
@@ -28,6 +30,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <set>
 
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "dwrite.lib")
@@ -50,6 +53,13 @@ constexpr UINT kTrayMessage = WM_APP + 17;
 constexpr UINT kPauseCommand = 1001;
 constexpr UINT kStartupCommand = 1002;
 constexpr UINT kExitCommand = 1003;
+constexpr UINT kSettingsCommand = 1004;
+constexpr UINT kFrameMessage = WM_APP + 18;
+constexpr int kSettingsApply = 3001;
+constexpr int kSettingsBackground = 3002;
+constexpr int kSettingsAddPonies = 3003;
+constexpr int kSettingsOpenData = 3004;
+constexpr int kSettingsClose = 3005;
 constexpr int kDebugEditY = 2101;
 constexpr int kDebugUp = 2102;
 constexpr int kDebugDown = 2103;
@@ -118,6 +128,69 @@ std::filesystem::path AssetDirectoryPath() {
 std::filesystem::path PanoramaAssetPath() {
     return AssetDirectoryPath() / L"panorama.png";
 }
+std::filesystem::path UserDataDirectoryPath() {
+    wchar_t root[MAX_PATH]{};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE,
+            nullptr, SHGFP_TYPE_CURRENT, root))) return {};
+    const auto directory = std::filesystem::path(root) / L"PonyChaos";
+    std::error_code ec;
+    std::filesystem::create_directories(directory, ec);
+    return directory;
+}
+
+std::filesystem::path SettingsFilePath() {
+    const auto root = UserDataDirectoryPath();
+    return root.empty() ? std::filesystem::path{} : root / L"settings.ini";
+}
+
+std::filesystem::path UserPonyDirectoryPath() {
+    const auto root = UserDataDirectoryPath();
+    const auto directory = root.empty() ? std::filesystem::path{} : root / L"ponies";
+    if (!directory.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(directory, ec);
+    }
+    return directory;
+}
+
+std::filesystem::path UserBackgroundDirectoryPath() {
+    const auto root = UserDataDirectoryPath();
+    const auto directory = root.empty() ? std::filesystem::path{} : root / L"backgrounds";
+    if (!directory.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(directory, ec);
+    }
+    return directory;
+}
+
+std::filesystem::path SelectedPanoramaAssetPath() {
+    const auto settings = SettingsFilePath();
+    if (!settings.empty()) {
+        wchar_t value[32768]{};
+        GetPrivateProfileStringW(L"Background", L"Path", L"", value,
+            static_cast<DWORD>(std::size(value)), settings.c_str());
+        if (value[0] != L'\\0') {
+            const std::filesystem::path custom(value);
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(custom, ec)) return custom;
+        }
+    }
+    return PanoramaAssetPath();
+}
+
+UINT ReadDisplayFpsSetting(const std::wstring& deviceName) {
+    const auto settings = SettingsFilePath();
+    if (settings.empty()) return 0;
+    const UINT value = GetPrivateProfileIntW(deviceName.c_str(), L"FPS", 0, settings.c_str());
+    return value == 0 ? 0U : std::clamp(value, 15U, 240U);
+}
+
+void WriteDisplayFpsSetting(const std::wstring& deviceName, UINT fps) {
+    const auto settings = SettingsFilePath();
+    if (settings.empty()) return;
+    const std::wstring value = std::to_wstring(fps);
+    WritePrivateProfileStringW(deviceName.c_str(), L"FPS", value.c_str(), settings.c_str());
+}
 
 void LogDesktopDiagnostic(const std::wstring& message) {
     OutputDebugStringW((message + L"\r\n").c_str());
@@ -156,7 +229,7 @@ struct FpsMeter {
     UINT frameCount = 0;
     UINT measuredFps = 0;
 
-    void OnFrame(ULONGLONG now) {
+    bool OnFrame(ULONGLONG now) {
         if (sampleStart == 0) sampleStart = now;
         ++frameCount;
         const ULONGLONG elapsed = now - sampleStart;
@@ -166,7 +239,9 @@ struct FpsMeter {
                 static_cast<double>(std::max<ULONGLONG>(1, elapsed))));
             frameCount = 0;
             sampleStart = now;
+            return true;
         }
+        return false;
     }
 };
 
