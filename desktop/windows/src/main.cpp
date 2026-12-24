@@ -66,7 +66,7 @@ std::filesystem::path PanoramaAssetPath() {
 }
 
 void LogDesktopDiagnostic(const std::wstring& message) {
-    OutputDebugStringW((message + L"\\r\\n").c_str());
+    OutputDebugStringW((message + L"\r\n").c_str());
     wchar_t tempPath[MAX_PATH]{};
     const DWORD length = GetTempPathW(MAX_PATH, tempPath);
     if (!length || length >= MAX_PATH) return;
@@ -78,7 +78,7 @@ void LogDesktopDiagnostic(const std::wstring& message) {
         FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return;
 
-    const std::wstring line = message + L"\\r\\n";
+    const std::wstring line = message + L"\r\n";
     DWORD written = 0;
     WriteFile(file, line.data(),
         static_cast<DWORD>(line.size() * sizeof(wchar_t)), &written, nullptr);
