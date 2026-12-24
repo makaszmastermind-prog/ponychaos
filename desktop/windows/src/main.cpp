@@ -307,8 +307,12 @@ public:
             }
         }
 
+        LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
         LoadPanorama(panoramaPath);
-        LoadPonies(assetDirectory);
+        const auto ponyDirectory = assetDirectory / L"ponies";
+        LogDesktopDiagnostic(L"Pony assets path: " + ponyDirectory.wstring());
+        LoadPonies(ponyDirectory);
+        LogDesktopDiagnostic(L"Loaded pony GIFs: " + std::to_wstring(sprites_.size()));
         return CreateTarget(hwnd);
     }
 
@@ -375,17 +379,27 @@ private:
         if (FAILED(hr)) { ReleaseTarget(); return hr; }
 
         if (panoramaSource_) {
-            target_->CreateBitmapFromWicBitmap(panoramaSource_.Get(), nullptr,
-                                                panoramaBitmap_.GetAddressOf());
-        }
-        for (auto& sprite : sprites_) {
-            for (auto& frame : sprite.frames) {
-                if (frame.source) {
-                    target_->CreateBitmapFromWicBitmap(frame.source.Get(), nullptr,
-                                                        frame.bitmap.GetAddressOf());
-                }
+            const HRESULT bitmapHr = target_->CreateBitmapFromWicBitmap(
+                panoramaSource_.Get(), nullptr, panoramaBitmap_.GetAddressOf());
+            if (FAILED(bitmapHr)) {
+                LogDesktopDiagnostic(L"Direct2D panorama upload failed: " +
+                    std::to_wstring(bitmapHr));
             }
         }
+        size_t uploadedFrames = 0;
+        size_t failedFrames = 0;
+        for (auto& sprite : sprites_) {
+            for (auto& frame : sprite.frames) {
+                if (!frame.source) { ++failedFrames; continue; }
+                const HRESULT bitmapHr = target_->CreateBitmapFromWicBitmap(
+                    frame.source.Get(), nullptr, frame.bitmap.GetAddressOf());
+                if (SUCCEEDED(bitmapHr) && frame.bitmap) ++uploadedFrames;
+                else ++failedFrames;
+            }
+        }
+        LogDesktopDiagnostic(L"Direct2D sprite upload: " +
+            std::to_wstring(uploadedFrames) + L" frames, " +
+            std::to_wstring(failedFrames) + L" failed.");
         return S_OK;
     }
 
@@ -403,27 +417,54 @@ private:
         panoramaSource_.Reset();
         panoramaWidth_ = 0;
         panoramaHeight_ = 0;
-        if (!wic_ || path.empty() || !std::filesystem::exists(path)) return;
+        if (!wic_ || path.empty() || !std::filesystem::exists(path)) {
+            LogDesktopDiagnostic(L"Panorama missing or WIC unavailable.");
+            return;
+        }
 
         ComPtr<IWICBitmapDecoder> decoder;
-        if (FAILED(wic_->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return;
+        HRESULT hr = wic_->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf());
+        if (FAILED(hr)) {
+            LogDesktopDiagnostic(L"Panorama decoder failed: " + std::to_wstring(hr));
+            return;
+        }
 
         ComPtr<IWICBitmapFrameDecode> frame;
-        if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return;
+        hr = decoder->GetFrame(0, frame.GetAddressOf());
+        if (FAILED(hr)) {
+            LogDesktopDiagnostic(L"Panorama first frame failed: " + std::to_wstring(hr));
+            return;
+        }
         ComPtr<IWICFormatConverter> converter;
-        if (FAILED(wic_->CreateFormatConverter(converter.GetAddressOf()))) return;
-        if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
-                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return;
+        hr = wic_->CreateFormatConverter(converter.GetAddressOf());
+        if (FAILED(hr)) return;
+        hr = converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom);
+        if (FAILED(hr)) {
+            LogDesktopDiagnostic(L"Panorama pixel conversion failed: " + std::to_wstring(hr));
+            return;
+        }
 
-        if (FAILED(converter->GetSize(&panoramaWidth_, &panoramaHeight_))) return;
-        wic_->CreateBitmapFromSource(converter.Get(), WICBitmapCacheOnLoad,
+        hr = converter->GetSize(&panoramaWidth_, &panoramaHeight_);
+        if (FAILED(hr)) return;
+        hr = wic_->CreateBitmapFromSource(converter.Get(), WICBitmapCacheOnLoad,
                                      panoramaSource_.GetAddressOf());
+        if (FAILED(hr)) {
+            panoramaWidth_ = panoramaHeight_ = 0;
+            LogDesktopDiagnostic(L"Panorama bitmap creation failed: " + std::to_wstring(hr));
+            return;
+        }
+        LogDesktopDiagnostic(L"Panorama decoded: " + std::to_wstring(panoramaWidth_) +
+            L"x" + std::to_wstring(panoramaHeight_));
     }
 
     void LoadPonies(const std::filesystem::path& directory) {
         sprites_.clear();
-        if (!wic_ || !std::filesystem::exists(directory)) return;
+        if (!wic_ || !std::filesystem::exists(directory)) {
+            LogDesktopDiagnostic(L"Pony GIF directory is missing or WIC is unavailable.");
+            return;
+        }
 
         std::vector<std::filesystem::path> files;
         std::error_code ec;
@@ -437,11 +478,20 @@ private:
         std::sort(files.begin(), files.end());
 
         // Limit loaded sprite sheets to keep per-monitor memory bounded.
+        size_t failedFiles = 0;
         for (const auto& file : files) {
             if (sprites_.size() >= 12) break;
             SpriteAnimation sprite;
-            if (LoadGif(file, sprite)) sprites_.push_back(std::move(sprite));
+            if (LoadGif(file, sprite)) {
+                sprites_.push_back(std::move(sprite));
+            } else {
+                ++failedFiles;
+                LogDesktopDiagnostic(L"Could not decode pony GIF: " + file.filename().wstring());
+            }
         }
+        LogDesktopDiagnostic(L"Pony GIF scan: " + std::to_wstring(files.size()) +
+            L" files, " + std::to_wstring(sprites_.size()) + L" loaded, " +
+            std::to_wstring(failedFiles) + L" failed.");
     }
 
     bool LoadGif(const std::filesystem::path& path, SpriteAnimation& sprite) {
@@ -593,8 +643,44 @@ private:
         }
     }
 
+    void DrawFallbackPonies(D2D1_SIZE_F s, float seconds) {
+        const float ground = SnowLineY(s);
+        const float unit = std::clamp(std::min(s.width, s.height) * 0.004f, 2.5f, 5.0f);
+        const int count = std::clamp(static_cast<int>(s.width / 520.0f), 2, 5);
+        for (int i = 0; i < count; ++i) {
+            const float stride = std::fmod(seconds * 22.0f + i * 0.37f, 1.0f);
+            const float x = s.width * (static_cast<float>(i) + 0.5f) /
+                static_cast<float>(count) - unit * 7.0f;
+            const float y = ground - unit * 12.0f;
+            const float legA = stride < 0.5f ? 0.0f : unit * 2.0f;
+            const float legB = stride < 0.5f ? unit * 2.0f : 0.0f;
+            Fill(D2D1::RectF(x + unit*3, y + unit*4, x + unit*11, y + unit*9),
+                 C(91, 220, 223));
+            Fill(D2D1::RectF(x + unit*8, y + unit, x + unit*13, y + unit*6),
+                 C(91, 220, 223));
+            Fill(D2D1::RectF(x + unit*9, y, x + unit*10, y + unit*2), C(91,220,223));
+            Fill(D2D1::RectF(x + unit*12, y - unit, x + unit*13, y + unit*2), C(91,220,223));
+            Fill(D2D1::RectF(x + unit*2, y + unit*4, x + unit*4, y + unit*8), C(44,150,180));
+            Fill(D2D1::RectF(x + unit*1, y + unit*3, x + unit*3, y + unit*7), C(44,150,180));
+            Fill(D2D1::RectF(x + unit*10, y + unit*2, x + unit*12, y + unit*4), C(43,70,115));
+            Fill(D2D1::RectF(x + unit*10, y + unit*2, x + unit*11, y + unit*3), C(248,250,255));
+            Fill(D2D1::RectF(x + unit*4, y + unit*9, x + unit*6, y + unit*12 - legA), C(47,126,160));
+            Fill(D2D1::RectF(x + unit*8, y + unit*9, x + unit*10, y + unit*12 - legB), C(47,126,160));
+            Fill(D2D1::RectF(x + unit*3, y + unit*11 - legA, x + unit*6, y + unit*12), C(29,48,88));
+            Fill(D2D1::RectF(x + unit*8, y + unit*11 - legB, x + unit*11, y + unit*12), C(29,48,88));
+        }
+    }
+
     void DrawPonies(D2D1_SIZE_F s, float seconds, unsigned int screenNumber) {
-        if (sprites_.empty()) return;
+        const bool hasDrawableFrames = std::any_of(sprites_.begin(), sprites_.end(),
+            [](const SpriteAnimation& sprite) {
+                return std::any_of(sprite.frames.begin(), sprite.frames.end(),
+                    [](const Frame& frame) { return frame.bitmap != nullptr; });
+            });
+        if (!hasDrawableFrames) {
+            DrawFallbackPonies(s, seconds);
+            return;
+        }
         const float groundY = SnowLineY(s);
         const float desiredHeight = std::clamp(std::min(s.width, s.height) * 0.075f,
                                                68.0f, 84.0f);
