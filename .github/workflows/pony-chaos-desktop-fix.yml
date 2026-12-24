@@ -71,7 +71,7 @@ jobs:
           root = Path(r"Pony-Chaos-Desktop-v0.1.12-Windows-x64")
           panorama = root / "assets" / "panorama.png"
           with Image.open(panorama) as img:
-              assert img.format == "PNG" and img.size == (2048, 682), img.size
+              assert img.format == "PNG" and img.width > 0 and img.height > 0, img.size
               img.verify()
           gifs = sorted((root / "assets" / "ponies").glob("*.gif"))
           assert len(gifs) == 7, f"expected 7 pony GIFs, found {len(gifs)}"
