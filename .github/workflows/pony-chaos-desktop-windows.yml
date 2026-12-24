@@ -40,15 +40,24 @@ jobs:
           if (Test-Path "desktop/windows/assets") {
             Copy-Item "desktop/windows/assets" "$package/assets" -Recurse -Force
           }
+          $library = "desktop/windows/assets/pony-library"
+          $libraryCount = (Get-ChildItem $library -Filter *.gif -File).Count
+          if ($libraryCount -ne 165) {
+            throw "Expected 165 bundled pony GIFs, found $libraryCount"
+          }
+          $packagedLibraryCount = (Get-ChildItem "$package/assets/pony-library" -Filter *.gif -File).Count
+          if ($packagedLibraryCount -ne 165) {
+            throw "Portable ZIP would contain only $packagedLibraryCount pony GIFs"
+          }
           if (Test-Path "desktop/windows/README.md") {
             Copy-Item "desktop/windows/README.md" "$package/README.md" -Force
           }
-          Compress-Archive -Path "$package/*" -DestinationPath "Pony-Chaos-Desktop-v0.1.14.zip" -Force
+          Compress-Archive -Path "$package/*" -DestinationPath "Pony-Chaos-Desktop-v0.1.15.zip" -Force
 
       - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: Pony-Chaos-Desktop-v0.1.14
-          path: Pony-Chaos-Desktop-v0.1.14.zip
+          name: Pony-Chaos-Desktop-v0.1.15
+          path: Pony-Chaos-Desktop-v0.1.15.zip
           if-no-files-found: error
           retention-days: 14
