@@ -1149,7 +1149,9 @@ class App {
     struct MonitorDescriptor {
         HMONITOR handle = nullptr;
         RECT screenRect{};
+        std::wstring deviceName;
         UINT refreshHz = 60;
+        UINT configuredFps = 0; // 0 = adaptive automatic mode
         UINT targetFps = 30;
         UINT timerIntervalMs = 33;
     };
@@ -1158,11 +1160,18 @@ class App {
         HWND hwnd = nullptr;
         HMONITOR monitor = nullptr;
         RECT screenRect{};
+        std::wstring deviceName;
         std::unique_ptr<Renderer> renderer;
+        HANDLE frameTimer = nullptr;
+        UINT_PTR fallbackTimer = 0;
         ULONGLONG startTime = 0;
         float phaseOffset = 0.0f;
-        UINT fps = 30; // requested per-monitor frame cap
+        UINT fps = 30; // current per-monitor frame cap
+        UINT autoCeilingFps = 30;
         UINT timerIntervalMs = 33;
+        bool autoFps = true;
+        UINT slowSamples = 0;
+        UINT stableSamples = 0;
         FpsMeter fpsMeter;
     };
 
@@ -1427,6 +1436,8 @@ private:
         MonitorDescriptor item;
         item.handle = monitor;
         item.screenRect = info.rcMonitor;
+        item.deviceName = info.szDevice;
+        item.configuredFps = ReadDisplayFpsSetting(item.deviceName);
 
         DEVMODEW mode{};
         mode.dmSize = sizeof(mode);
@@ -1436,10 +1447,13 @@ private:
             item.refreshHz = mode.dmDisplayFrequency;
         }
 
-        // Match a conservative divisor of each display's refresh rate:
-        // 144 Hz -> 48 FPS, 60 Hz -> 30 FPS. Keep the animated desktop light.
-        item.targetFps = std::clamp(item.refreshHz / 3U, 30U, 60U);
-        item.timerIntervalMs = std::max(1U, 1000U / item.targetFps);
+        // Auto starts conservatively at one third of the monitor refresh rate.
+        // If the render thread cannot keep up, it lowers this monitor's cap
+        // independently; manual values remain untouched.
+        const UINT automaticCap = std::clamp(item.refreshHz / 3U, 15U, 60U);
+        item.targetFps = item.configuredFps == 0
+            ? automaticCap : item.configuredFps;
+        item.timerIntervalMs = std::max(1U, (1000U + item.targetFps - 1U) / item.targetFps);
         collection->monitors->push_back(item);
         return TRUE;
     }
