@@ -803,15 +803,16 @@ private:
              << L"   pony=" << std::noshowpos << std::setprecision(0)
              << (debugPonyScale_ * 100.0f) << L"%  (~"
              << visiblePonyHeight << L" px)";
+        const std::wstring lineText = line.str();
         const std::wstring controls =
-            L"Drag the red line | Wheel: pony size | Up/Down: line | +/-: size | R: reset | Esc: close";
-        Fill(D2D1::RectF(14.0f, 14.0f, std::min(s.width - 14.0f, 890.0f), 91.0f),
+            L"Перетащите красную линию мышью | Колесо: размер | ↑/↓: линия | +/-: размер | R: сброс | Esc: выход";
+        Fill(D2D1::RectF(14.0f, 14.0f, std::max(400.0f, std::min(s.width - 14.0f, 930.0f)), 91.0f),
              C(9, 15, 42, 225));
         brush_->SetColor(C(245, 248, 255, 255));
-        const auto first = D2D1::RectF(26.0f, 21.0f, std::min(s.width - 24.0f, 880.0f), 49.0f);
-        target_->DrawText(line.str().c_str(), static_cast<UINT32>(line.str().size()),
+        const auto first = D2D1::RectF(26.0f, 21.0f, std::max(400.0f, std::min(s.width - 24.0f, 920.0f)), 49.0f);
+        target_->DrawText(lineText.c_str(), static_cast<UINT32>(lineText.size()),
                           debugFormat_.Get(), first, brush_.Get());
-        const auto second = D2D1::RectF(26.0f, 52.0f, std::min(s.width - 24.0f, 880.0f), 78.0f);
+        const auto second = D2D1::RectF(26.0f, 52.0f, std::max(400.0f, std::min(s.width - 24.0f, 920.0f)), 78.0f);
         target_->DrawText(controls.c_str(), static_cast<UINT32>(controls.size()),
                           debugFormat_.Get(), second, brush_.Get());
     }
