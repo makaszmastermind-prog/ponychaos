@@ -4,6 +4,7 @@
 #define NOMINMAX
 
 #include <windows.h>
+#include <windowsx.h>
 #include "monitor_layout.h"
 #include "scene_motion.h"
 #include <shellapi.h>
@@ -20,6 +21,8 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <iomanip>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -305,6 +308,13 @@ public:
                 captionFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                 captionFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             }
+            write_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15.0f, L"ru-RU",
+                debugFormat_.GetAddressOf());
+            if (debugFormat_) {
+                debugFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                debugFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            }
         }
 
         LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
@@ -327,8 +337,43 @@ public:
         }
     }
 
+    float DebugBaselineY() const {
+        return target_ ? DebugBaselineY(target_->GetSize()) : 0.0f;
+    }
+
+    void SetDebugBaselineFromScreenY(float y) {
+        if (!target_ || panoramaHeight_ == 0) return;
+        const D2D1_SIZE_F size = target_->GetSize();
+        const float artHeight = PanoramaHeight(size);
+        if (artHeight <= 0.0f) return;
+        const float pixelsPerTexturePixel = artHeight / static_cast<float>(panoramaHeight_);
+        if (pixelsPerTexturePixel <= 0.0f) return;
+        const float baseY = SnowLineY(size);
+        debugLineOffsetTexturePixels_ = std::clamp(
+            (y - baseY) / pixelsPerTexturePixel,
+            -static_cast<float>(panoramaHeight_),
+            static_cast<float>(panoramaHeight_));
+    }
+
+    void NudgeDebugBaseline(float texturePixels) {
+        debugLineOffsetTexturePixels_ = std::clamp(
+            debugLineOffsetTexturePixels_ + texturePixels,
+            -static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)),
+            static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)));
+    }
+
+    void AdjustDebugPonyScale(float delta) {
+        debugPonyScale_ = std::clamp(debugPonyScale_ + delta, 0.35f, 3.0f);
+    }
+
+    void ResetDebugAdjustments() {
+        debugLineOffsetTexturePixels_ = 0.0f;
+        debugPonyScale_ = 1.0f;
+    }
+
     void Draw(HWND hwnd, float seconds, bool paused,
-              unsigned int screenNumber, unsigned int screenCount, unsigned int fps) {
+              unsigned int screenNumber, unsigned int screenCount, unsigned int fps,
+              bool debugOverlay = false) {
         if (!target_ && FAILED(CreateTarget(hwnd))) return;
 
         target_->BeginDraw();
@@ -339,6 +384,7 @@ public:
         DrawPanorama(sceneSize, seconds);
         DrawFallingSnow(sceneSize, seconds);
         DrawPonies(sceneSize, seconds, screenNumber);
+        if (debugOverlay) DrawDebugOverlay(sceneSize);
         DrawFooter(sceneSize, paused, screenNumber, screenCount, fps);
 
         if (target_->EndDraw() == D2DERR_RECREATE_TARGET) ReleaseTarget();
@@ -576,7 +622,15 @@ private:
     float SnowLineY(D2D1_SIZE_F s) const {
         const float artHeight = PanoramaHeight(s);
         if (artHeight <= 0.0f) return s.height * 0.92f;
-        return s.height - artHeight * (1.0f - 0.80f);
+        // The baseline starts near the upper edge of the snow-covered ground.
+        return s.height - artHeight * (1.0f - 0.905f);
+    }
+
+    float DebugBaselineY(D2D1_SIZE_F s) const {
+        const float artHeight = PanoramaHeight(s);
+        if (artHeight <= 0.0f || panoramaHeight_ == 0) return SnowLineY(s);
+        return SnowLineY(s) + debugLineOffsetTexturePixels_ *
+            artHeight / static_cast<float>(panoramaHeight_);
     }
 
     void DrawPanorama(D2D1_SIZE_F s, float seconds) {
@@ -642,9 +696,10 @@ private:
         }
     }
 
-    void DrawFallbackPonies(D2D1_SIZE_F s, float seconds) {
-        const float ground = SnowLineY(s);
-        const float unit = std::clamp(std::min(s.width, s.height) * 0.004f, 2.5f, 5.0f);
+    void DrawFallbackPonies(D2D1_SIZE_F s, float seconds,
+                            float ground, float ponyScale) {
+        const float unit = std::clamp(
+            std::min(s.width, s.height) * 0.004f, 2.5f, 5.0f) * ponyScale;
         const int count = std::clamp(static_cast<int>(s.width / 520.0f), 2, 5);
         for (int i = 0; i < count; ++i) {
             const float stride = std::fmod(seconds * 22.0f + i * 0.37f, 1.0f);
@@ -671,19 +726,20 @@ private:
     }
 
     void DrawPonies(D2D1_SIZE_F s, float seconds, unsigned int screenNumber) {
+        const float groundY = DebugBaselineY(s);
         const bool hasDrawableFrames = std::any_of(sprites_.begin(), sprites_.end(),
             [](const SpriteAnimation& sprite) {
                 return std::any_of(sprite.frames.begin(), sprite.frames.end(),
                     [](const Frame& frame) { return frame.bitmap != nullptr; });
             });
         if (!hasDrawableFrames) {
-            DrawFallbackPonies(s, seconds);
+            DrawFallbackPonies(s, seconds, groundY, debugPonyScale_);
             return;
         }
-        const float groundY = SnowLineY(s);
         const float desiredHeight = std::clamp(std::min(s.width, s.height) * 0.075f,
                                                68.0f, 84.0f);
-        const float slotWidth = std::clamp(desiredHeight * 1.9f, 140.0f, 168.0f);
+        const float scaledDesiredHeight = desiredHeight * debugPonyScale_;
+        const float slotWidth = std::clamp(scaledDesiredHeight * 1.9f, 100.0f, 420.0f);
         const float margin = std::clamp(std::min(s.width, s.height) * 0.015f, 6.0f, 14.0f);
         const float availableWidth = std::max(1.0f, s.width - margin * 2.0f);
         const unsigned int count = std::clamp(
@@ -696,10 +752,11 @@ private:
             const auto& sprite = sprites_[spriteIndex];
             if (sprite.frames.empty() || sprite.durationMs == 0) continue;
 
-            const int scale = PonyIntegerScale(
-                static_cast<int>(sprite.height), static_cast<int>(std::lround(desiredHeight)));
-            const int drawWidth = static_cast<int>(sprite.width) * scale;
-            const int drawHeight = static_cast<int>(sprite.height) * scale;
+            const float scale = static_cast<float>(PonyIntegerScale(
+                static_cast<int>(sprite.height),
+                static_cast<int>(std::lround(desiredHeight)))) * debugPonyScale_;
+            const int drawWidth = std::max(1, static_cast<int>(std::lround(sprite.width * scale)));
+            const int drawHeight = std::max(1, static_cast<int>(std::lround(sprite.height * scale)));
             const float centerX = margin + cellWidth * (static_cast<float>(i) + 0.5f);
             const LONG left = static_cast<LONG>(std::lround(centerX - drawWidth * 0.5f));
             const D2D1_RECT_F destination = D2D1::RectF(
@@ -722,6 +779,41 @@ private:
                 }
             }
         }
+    }
+
+    void DrawDebugOverlay(D2D1_SIZE_F s) {
+        if (!debugFormat_ || s.width <= 0.0f || s.height <= 0.0f) return;
+        const float y = std::clamp(DebugBaselineY(s), 0.0f, s.height);
+        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 4.0f), s.width,
+                         std::min(s.height, y + 4.0f)), C(255, 55, 75, 235));
+        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 1.0f), s.width,
+                         std::min(s.height, y + 1.0f)), C(255, 246, 245, 255));
+
+        const float artHeight = PanoramaHeight(s);
+        const float textureScale = (artHeight > 0.0f && panoramaHeight_ > 0)
+            ? artHeight / static_cast<float>(panoramaHeight_) : 1.0f;
+        const float normalizedY = s.height > 0.0f ? (y / s.height) * 100.0f : 0.0f;
+        const float visiblePonyHeight = std::clamp(std::min(s.width, s.height) * 0.075f,
+                                                   68.0f, 84.0f) * debugPonyScale_;
+        std::wostringstream line;
+        line << L"DEBUG  Y=" << static_cast<int>(std::lround(y))
+             << L" px  (" << std::fixed << std::setprecision(1) << normalizedY
+             << L"%)   offset=" << std::showpos << std::setprecision(1)
+             << debugLineOffsetTexturePixels_ << L" texture px"
+             << L"   pony=" << std::noshowpos << std::setprecision(0)
+             << (debugPonyScale_ * 100.0f) << L"%  (~"
+             << visiblePonyHeight << L" px)";
+        const std::wstring controls =
+            L"Drag the red line | Wheel: pony size | Up/Down: line | +/-: size | R: reset | Esc: close";
+        Fill(D2D1::RectF(14.0f, 14.0f, std::min(s.width - 14.0f, 890.0f), 91.0f),
+             C(9, 15, 42, 225));
+        brush_->SetColor(C(245, 248, 255, 255));
+        const auto first = D2D1::RectF(26.0f, 21.0f, std::min(s.width - 24.0f, 880.0f), 49.0f);
+        target_->DrawText(line.str().c_str(), static_cast<UINT32>(line.str().size()),
+                          debugFormat_.Get(), first, brush_.Get());
+        const auto second = D2D1::RectF(26.0f, 52.0f, std::min(s.width - 24.0f, 880.0f), 78.0f);
+        target_->DrawText(controls.c_str(), static_cast<UINT32>(controls.size()),
+                          debugFormat_.Get(), second, brush_.Get());
     }
 
     void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int screenNumber,
@@ -756,7 +848,10 @@ private:
     ComPtr<IDWriteFactory> write_;
     ComPtr<IDWriteTextFormat> titleFormat_;
     ComPtr<IDWriteTextFormat> captionFormat_;
+    ComPtr<IDWriteTextFormat> debugFormat_;
     std::vector<SpriteAnimation> sprites_;
+    float debugLineOffsetTexturePixels_ = 0.0f;
+    float debugPonyScale_ = 1.0f;
 };
 
 class App {
@@ -784,7 +879,7 @@ class App {
     };
 
 public:
-    explicit App(bool preview) : preview_(preview) {}
+    explicit App(bool preview, bool debug) : preview_(preview), debug_(debug) {}
 
     int Run(HINSTANCE instance) {
         instance_ = instance;
@@ -803,13 +898,16 @@ public:
         const int y = preview_ ? CW_USEDEFAULT : -32000;
         const int width = preview_ ? 1100 : 1;
         const int height = preview_ ? 720 : 1;
+        const DWORD extendedStyle = debug_
+            ? WS_EX_APPWINDOW
+            : (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
 
-        hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClassName, kAppName,
+        hwnd_ = CreateWindowExW(extendedStyle, kClassName, kAppName,
             style, x, y, width, height, nullptr, nullptr, instance_, this);
         if (!hwnd_) return 2;
 
         if (preview_) {
-            ShowWindow(hwnd_, SW_SHOW);
+            ShowWindow(hwnd_, debug_ ? SW_SHOWMAXIMIZED : SW_SHOW);
             UpdateWindow(hwnd_);
         } else {
             AttachToDesktop();
@@ -908,7 +1006,7 @@ private:
             if (preview_) {
                 previewRenderer_.EnsureTarget(hwnd_);
                 const float elapsed = static_cast<float>(GetTickCount64() - startTime_) / 1000.0f;
-                previewRenderer_.Draw(hwnd_, elapsed, false, 1, 1, 30);
+                previewRenderer_.Draw(hwnd_, elapsed, false, 1, 1, 30, debug_);
             }
             EndPaint(hwnd_, &ps);
             return 0;
@@ -918,6 +1016,67 @@ private:
         case WM_SIZE:
             if (preview_) previewRenderer_.Resize(LOWORD(lp), HIWORD(lp));
             return 0;
+        case WM_LBUTTONDOWN:
+            if (debug_) {
+                const float y = static_cast<float>(GET_Y_LPARAM(lp));
+                if (std::abs(y - previewRenderer_.DebugBaselineY()) <= 26.0f) {
+                    draggingDebugLine_ = true;
+                    SetCapture(hwnd_);
+                    previewRenderer_.SetDebugBaselineFromScreenY(y);
+                    InvalidateRect(hwnd_, nullptr, FALSE);
+                }
+                return 0;
+            }
+            break;
+        case WM_MOUSEMOVE:
+            if (debug_ && draggingDebugLine_) {
+                previewRenderer_.SetDebugBaselineFromScreenY(
+                    static_cast<float>(GET_Y_LPARAM(lp)));
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return 0;
+            }
+            break;
+        case WM_LBUTTONUP:
+            if (debug_ && draggingDebugLine_) {
+                draggingDebugLine_ = false;
+                ReleaseCapture();
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return 0;
+            }
+            break;
+        case WM_CAPTURECHANGED:
+            draggingDebugLine_ = false;
+            return 0;
+        case WM_MOUSEWHEEL:
+            if (debug_) {
+                const short delta = GET_WHEEL_DELTA_WPARAM(wp);
+                previewRenderer_.AdjustDebugPonyScale(delta > 0 ? 0.05f : -0.05f);
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return 0;
+            }
+            break;
+        case WM_KEYDOWN:
+            if (debug_) {
+                const bool fineStep = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                const float lineStep = fineStep ? 5.0f : 1.0f;
+                if (wp == VK_UP || wp == VK_DOWN) {
+                    previewRenderer_.NudgeDebugBaseline(wp == VK_UP ? -lineStep : lineStep);
+                } else if (wp == VK_ADD || wp == VK_OEM_PLUS) {
+                    previewRenderer_.AdjustDebugPonyScale(0.05f);
+                } else if (wp == VK_SUBTRACT || wp == VK_OEM_MINUS) {
+                    previewRenderer_.AdjustDebugPonyScale(-0.05f);
+                } else if (wp == 'R') {
+                    previewRenderer_.ResetDebugAdjustments();
+                } else if (wp == VK_ESCAPE) {
+                    DestroyWindow(hwnd_);
+                    return 0;
+                } else {
+                    break;
+                }
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return 0;
+            }
+            break;
         case WM_DISPLAYCHANGE:
             if (!preview_) AttachToDesktop();
             return 0;
@@ -1210,6 +1369,8 @@ private:
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
     bool preview_ = false;
+    bool debug_ = false;
+    bool draggingDebugLine_ = false;
     bool userPaused_ = false;
     bool systemPaused_ = false;
     bool paused_ = false;
@@ -1224,8 +1385,10 @@ private:
 
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR commandLine,int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    const bool preview=commandLine &&
-        (wcsstr(commandLine,L"--preview") || wcsstr(commandLine,L"/preview"));
-    App app(preview);
+    const bool debug=commandLine &&
+        (wcsstr(commandLine,L"--debug") || wcsstr(commandLine,L"/debug"));
+    const bool preview=debug || (commandLine &&
+        (wcsstr(commandLine,L"--preview") || wcsstr(commandLine,L"/preview")));
+    App app(preview, debug);
     return app.Run(instance);
 }
