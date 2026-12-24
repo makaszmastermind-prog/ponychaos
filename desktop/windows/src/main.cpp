@@ -161,18 +161,105 @@ public:
 
         target_->BeginDraw();
         target_->SetTransform(D2D1::Matrix3x2F::Identity());
-        const auto size = target_->GetSize();
+        const D2D1_SIZE_F targetSize = target_->GetSize();
+        const auto viewports = FindMonitorViewports(hwnd, targetSize);
 
-        DrawSky(size, seconds);
-        DrawClouds(size, seconds);
-        DrawCity(size);
-        DrawPony(size, seconds);
-        DrawFooter(size, paused);
+        // Render one complete scene inside each physical display rectangle.
+        // This keeps vertically stacked and side-by-side monitors independent.
+        for (size_t i = 0; i < viewports.size(); ++i) {
+            const auto& viewport = viewports[i];
+            target_->SetTransform(D2D1::Matrix3x2F::Identity());
+            target_->PushAxisAlignedClip(viewport.clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            target_->SetTransform(D2D1::Matrix3x2F::Translation(viewport.left, viewport.top));
+
+            const D2D1_SIZE_F sceneSize{ viewport.width, viewport.height };
+            const float sceneTime = seconds + static_cast<float>(i) * 2.7f;
+            DrawSky(sceneSize, sceneTime);
+            DrawClouds(sceneSize, sceneTime);
+            DrawCity(sceneSize);
+            DrawPony(sceneSize, sceneTime);
+            DrawFooter(sceneSize, paused, static_cast<unsigned int>(i + 1),
+                       static_cast<unsigned int>(viewports.size()));
+
+            target_->SetTransform(D2D1::Matrix3x2F::Identity());
+            target_->PopAxisAlignedClip();
+        }
 
         if (target_->EndDraw() == D2DERR_RECREATE_TARGET) ReleaseTarget();
     }
 
 private:
+    struct MonitorViewport {
+        float left = 0.0f;
+        float top = 0.0f;
+        float width = 0.0f;
+        float height = 0.0f;
+        D2D1_RECT_F clip{};
+    };
+
+    struct MonitorEnumContext {
+        HWND hwnd = nullptr;
+        std::vector<MonitorViewport>* viewports = nullptr;
+    };
+
+    static BOOL CALLBACK CollectMonitorViewport(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
+        auto* context = reinterpret_cast<MonitorEnumContext*>(data);
+        MONITORINFO info{};
+        info.cbSize = sizeof(info);
+        if (!GetMonitorInfoW(monitor, &info)) return TRUE;
+
+        POINT topLeft{ info.rcMonitor.left, info.rcMonitor.top };
+        POINT bottomRight{ info.rcMonitor.right, info.rcMonitor.bottom };
+        if (!ScreenToClient(context->hwnd, &topLeft) ||
+            !ScreenToClient(context->hwnd, &bottomRight)) {
+            return TRUE;
+        }
+
+        RECT client{};
+        if (!GetClientRect(context->hwnd, &client)) return TRUE;
+        RECT clipped{
+            std::max<LONG>(0, topLeft.x),
+            std::max<LONG>(0, topLeft.y),
+            std::min<LONG>(client.right, bottomRight.x),
+            std::min<LONG>(client.bottom, bottomRight.y)
+        };
+        if (clipped.right <= clipped.left || clipped.bottom <= clipped.top) return TRUE;
+
+        MonitorViewport viewport;
+        viewport.left = static_cast<float>(clipped.left);
+        viewport.top = static_cast<float>(clipped.top);
+        viewport.width = static_cast<float>(clipped.right - clipped.left);
+        viewport.height = static_cast<float>(clipped.bottom - clipped.top);
+        viewport.clip = D2D1::RectF(
+            viewport.left,
+            viewport.top,
+            viewport.left + viewport.width,
+            viewport.top + viewport.height);
+        context->viewports->push_back(viewport);
+        return TRUE;
+    }
+
+    std::vector<MonitorViewport> FindMonitorViewports(HWND hwnd, D2D1_SIZE_F targetSize) {
+        std::vector<MonitorViewport> result;
+        MonitorEnumContext context{ hwnd, &result };
+        EnumDisplayMonitors(nullptr, nullptr, CollectMonitorViewport,
+                            reinterpret_cast<LPARAM>(&context));
+
+        if (result.empty()) {
+            MonitorViewport fallback;
+            fallback.width = targetSize.width;
+            fallback.height = targetSize.height;
+            fallback.clip = D2D1::RectF(0.0f, 0.0f, targetSize.width, targetSize.height);
+            result.push_back(fallback);
+        }
+
+        std::sort(result.begin(), result.end(), [](const MonitorViewport& a, const MonitorViewport& b) {
+            if (std::abs(a.top - b.top) > 1.0f) return a.top < b.top;
+            return a.left < b.left;
+        });
+        return result;
+    }
+
     HRESULT CreateTarget(HWND hwnd) {
         RECT rc{};
         GetClientRect(hwnd, &rc);
@@ -389,17 +476,21 @@ private:
         Ellipse(x+28*u,y-15*u,2*u,2*u,C(30,38,56));
     }
 
-    void DrawFooter(D2D1_SIZE_F s, bool paused) {
+    void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int screenNumber, unsigned int screenCount) {
         if (titleFormat_) {
             const auto title=D2D1::RectF(0,s.height*.055f,s.width,s.height*.055f+42);
             brush_->SetColor(C(238,244,255,230));
             target_->DrawText(L"PONY CHAOS",10,titleFormat_.Get(),title,brush_.Get());
         }
         if (captionFormat_) {
-            const wchar_t* text=paused?L"АНИМАЦИЯ ПРИОСТАНОВЛЕНА":L"LIVE DESKTOP SCENE  •  30 FPS";
+            const std::wstring caption = paused
+                ? L"АНИМАЦИЯ ПРИОСТАНОВЛЕНА"
+                : L"ЭКРАН " + std::to_wstring(screenNumber) + L"/" +
+                  std::to_wstring(screenCount) + L"  •  LIVE DESKTOP SCENE  •  30 FPS";
             const auto footer=D2D1::RectF(0,s.height*.91f,s.width,s.height*.91f+28);
             brush_->SetColor(C(206,221,245,180));
-            target_->DrawText(text,static_cast<UINT32>(wcslen(text)),captionFormat_.Get(),footer,brush_.Get());
+            target_->DrawText(caption.c_str(),static_cast<UINT32>(caption.size()),
+                              captionFormat_.Get(),footer,brush_.Get());
         }
     }
 
