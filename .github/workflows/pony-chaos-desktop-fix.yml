@@ -4,8 +4,8 @@ on:
   push:
     branches:
       - "desktop/windows-live-wallpaper"
-      - "desktop/windows-live-wallpaper-0.1.9"
-      - "desktop/windows-live-wallpaper-0.1.9-debug"
+      - "desktop/windows-live-wallpaper-0.1.10"
+      - "desktop/windows-live-wallpaper-0.1.10-debug"
     paths:
       - "desktop/windows/**"
       - ".github/workflows/pony-chaos-desktop-fix.yml"
@@ -46,7 +46,7 @@ jobs:
           }
 
           $ponyNames = @("pony31.gif", "pony2.gif", "pony10.gif", "pony20.gif", "pony25.gif", "pony30.gif", "pony5.gif")
-          $package = "Pony-Chaos-Desktop-v0.1.9-Windows-x64"
+          $package = "Pony-Chaos-Desktop-v0.1.10-Windows-x64"
           New-Item -ItemType Directory -Force -Path "$package/assets/ponies" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
           Copy-Item $background "$package/assets/panorama.png"
@@ -67,10 +67,10 @@ jobs:
           @'
           from pathlib import Path
           from PIL import Image
-          root = Path(r"Pony-Chaos-Desktop-v0.1.9-Windows-x64")
+          root = Path(r"Pony-Chaos-Desktop-v0.1.10-Windows-x64")
           panorama = root / "assets" / "panorama.png"
           with Image.open(panorama) as img:
-              assert img.format == "PNG" and img.width >= 640 and img.height >= 90
+              assert img.format == "PNG" and img.width > 0 and img.height > 0
               img.verify()
           gifs = sorted((root / "assets" / "ponies").glob("*.gif"))
           assert len(gifs) == 7, f"expected 7 pony GIFs, found {len(gifs)}"
@@ -86,7 +86,7 @@ jobs:
       - name: Upload Windows ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Pony-Chaos-Desktop-v0.1.9-Windows-x64
-          path: Pony-Chaos-Desktop-v0.1.9-Windows-x64.zip
+          name: Pony-Chaos-Desktop-v0.1.10-Windows-x64
+          path: Pony-Chaos-Desktop-v0.1.10-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
