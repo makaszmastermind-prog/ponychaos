@@ -424,6 +424,7 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
 
         updateSimulation()
         drawCrane(canvas)
+        drawWindStreaks(canvas)
         layers.forEachIndexed { index, rect ->
             val top = rect.top + cameraOffset
             val bottom = rect.bottom + cameraOffset
@@ -438,11 +439,19 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
 
         if (!gameOver) {
             val pivotY = d(116f)
-            paint.color = Color.rgb(54, 66, 82)
-            paint.strokeWidth = d(3f)
-            canvas.drawLine(craneX, pivotY, movingCenterX, movingCenterY - blockHeight * 0.48f, paint)
-            paint.color = Color.rgb(242, 188, 102)
+            val hookY = movingCenterY - blockHeight * 0.48f
+            paint.color = Color.argb(190, 11, 19, 38)
+            paint.strokeWidth = d(4f)
+            canvas.drawLine(craneX, pivotY, movingCenterX, hookY, paint)
+            paint.color = Color.rgb(222, 177, 105)
+            paint.strokeWidth = d(1.3f)
+            canvas.drawLine(craneX, pivotY, movingCenterX, hookY, paint)
+            paint.color = Color.rgb(255, 210, 124)
             canvas.drawCircle(craneX, pivotY, d(5f), paint)
+            paint.color = Color.rgb(49, 61, 84)
+            canvas.drawCircle(craneX, pivotY, d(2f), paint)
+            paint.color = Color.rgb(238, 183, 91)
+            canvas.drawCircle(movingCenterX, hookY, d(3f), paint)
             drawBuildingBlock(canvas, movingCenterX, movingCenterY, layers.last().width(), blockHeight, score + 1, pendulumAngle * 0.40f)
         }
 
@@ -453,86 +462,185 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
     }
 
     private fun drawCityBackground(canvas: Canvas, w: Float, h: Float) {
-        drawBackground(canvas, Color.rgb(28, 43, 79), Color.rgb(91, 87, 130))
+        drawBackground(canvas, Color.rgb(18, 31, 62), Color.rgb(65, 92, 139))
 
-        paint.color = Color.argb(34, 255, 227, 177)
-        canvas.drawCircle(w * 0.78f, h * 0.20f, d(42f), paint)
-        paint.color = Color.argb(22, 255, 240, 212)
-        canvas.drawCircle(w * 0.78f, h * 0.20f, d(58f), paint)
+        // Moon glow and a small crisp moon keep the upper play area readable.
+        paint.shader = android.graphics.RadialGradient(
+            w * 0.79f, h * 0.19f, d(112f),
+            intArrayOf(Color.argb(72, 196, 220, 255), Color.argb(0, 174, 202, 255)),
+            null,
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(w * 0.79f, h * 0.19f, d(112f), paint)
+        paint.shader = null
+        paint.color = Color.argb(228, 230, 239, 249)
+        canvas.drawCircle(w * 0.79f, h * 0.19f, d(13f), paint)
+        paint.color = Color.argb(95, 159, 190, 224)
+        canvas.drawCircle(w * 0.79f + d(4f), h * 0.19f - d(3f), d(10f), paint)
 
-        val skylineBase = h * 0.88f
-        val heights = floatArrayOf(0.31f, 0.49f, 0.27f, 0.42f, 0.55f, 0.34f, 0.46f, 0.29f, 0.52f, 0.36f)
-        for (i in 0 until heights.size) {
-            val left = i * (w / 9.2f) - d(8f)
-            val buildingW = w / 9.2f + d(12f)
-            val buildingH = h * heights[i]
-            val top = skylineBase - buildingH
-            paint.color = when (i % 4) {
-                0 -> Color.rgb(40, 54, 91)
-                1 -> Color.rgb(48, 61, 100)
-                2 -> Color.rgb(53, 65, 103)
-                else -> Color.rgb(44, 58, 95)
+        // Tiny square stars, deliberately arranged like a soft retro game sky.
+        val starX = floatArrayOf(0.07f, 0.17f, 0.29f, 0.42f, 0.56f, 0.68f, 0.91f, 0.95f, 0.34f, 0.84f)
+        val starY = floatArrayOf(0.12f, 0.28f, 0.09f, 0.22f, 0.12f, 0.33f, 0.10f, 0.39f, 0.38f, 0.29f)
+        val starPhase = (SystemClock.uptimeMillis() % 2400L) / 2400f
+        for (i in starX.indices) {
+            val pulse = 0.65f + 0.35f * sin((starPhase * 6.28318f) + i * 1.7f)
+            val size = d(if (i % 3 == 0) 3.2f else 2f)
+            paint.color = Color.argb((95f + 120f * pulse).toInt(), 220, 235, 255)
+            val x = w * starX[i]
+            val y = h * starY[i]
+            canvas.drawRect(x, y, x + size, y + size, paint)
+            if (i % 3 == 0) {
+                canvas.drawRect(x + size * 0.42f, y - size, x + size * 0.58f, y + size * 2f, paint)
+                canvas.drawRect(x - size, y + size * 0.42f, x + size * 2f, y + size * 0.58f, paint)
             }
-            canvas.drawRect(left, top, left + buildingW, skylineBase, paint)
+        }
 
-            paint.color = Color.argb(80, 18, 30, 58)
-            canvas.drawRect(left, top, left + d(5f), skylineBase, paint)
-            val windowW = max(d(4f), buildingW * 0.12f)
-            val windowH = d(8f)
-            val gapX = max(d(5f), buildingW * 0.12f)
-            val gapY = d(13f)
+        // Quiet cloud bands behind the crane.
+        paint.color = Color.argb(18, 220, 235, 255)
+        canvas.drawRoundRect(RectF(w * 0.04f, h * 0.32f, w * 0.34f, h * 0.345f), d(12f), d(12f), paint)
+        canvas.drawRoundRect(RectF(w * 0.62f, h * 0.42f, w * 0.94f, h * 0.44f), d(10f), d(10f), paint)
+        paint.color = Color.argb(13, 236, 244, 255)
+        canvas.drawRoundRect(RectF(w * 0.10f, h * 0.36f, w * 0.25f, h * 0.374f), d(8f), d(8f), paint)
+
+        // Distant skyline: broad, low-contrast silhouettes.
+        val farBase = h * 0.91f
+        val farHeights = floatArrayOf(0.19f, 0.25f, 0.16f, 0.29f, 0.21f, 0.32f, 0.18f, 0.27f, 0.20f, 0.30f, 0.16f, 0.24f)
+        val farWidth = w / farHeights.size
+        for (i in farHeights.indices) {
+            val left = i * farWidth - d(5f)
+            val top = farBase - h * farHeights[i]
+            paint.color = when (i % 3) {
+                0 -> Color.rgb(48, 77, 119)
+                1 -> Color.rgb(53, 83, 128)
+                else -> Color.rgb(43, 69, 111)
+            }
+            canvas.drawRect(left, top, left + farWidth + d(10f), h, paint)
+            paint.color = Color.argb(38, 182, 211, 245)
+            canvas.drawRect(left + d(5f), top + d(9f), left + d(7f), h, paint)
+        }
+
+        // Foreground rooftops and windows give the lower part of the screen depth.
+        val base = h * 0.995f
+        val heights = floatArrayOf(0.16f, 0.24f, 0.18f, 0.31f, 0.21f, 0.27f, 0.17f, 0.34f, 0.20f, 0.28f, 0.18f, 0.25f)
+        val buildingWidth = w / heights.size
+        for (i in heights.indices) {
+            val left = i * buildingWidth - d(3f)
+            val right = left + buildingWidth + d(7f)
+            val top = base - h * heights[i]
+            paint.color = when (i % 4) {
+                0 -> Color.rgb(26, 43, 78)
+                1 -> Color.rgb(31, 51, 88)
+                2 -> Color.rgb(35, 55, 94)
+                else -> Color.rgb(29, 47, 83)
+            }
+            canvas.drawRect(left, top, right, base, paint)
+
+            // Roof ledges and occasional rooftop machinery.
+            paint.color = Color.rgb(76, 105, 148)
+            canvas.drawRect(left, top, right, top + d(3f), paint)
+            if (i % 3 == 1) {
+                paint.color = Color.rgb(39, 61, 99)
+                canvas.drawRect(left + buildingWidth * 0.30f, top - d(8f), left + buildingWidth * 0.68f, top, paint)
+                paint.color = Color.argb(90, 171, 201, 238)
+                canvas.drawRect(left + buildingWidth * 0.34f, top - d(6f), left + buildingWidth * 0.38f, top - d(2f), paint)
+            }
+
+            val cols = 2
+            val windowW = max(d(3f), buildingWidth * 0.12f)
+            val windowH = d(5f)
+            val gapX = max(d(4f), buildingWidth * 0.14f)
+            val gapY = d(9f)
             var row = 0
-            var wy = top + d(15f)
-            while (wy + windowH < skylineBase - d(8f) && row < 12) {
-                var col = 0
-                var wx = left + d(9f)
-                while (wx + windowW < left + buildingW - d(4f)) {
-                    val lit = (i * 3 + row * 5 + col * 7) % 4 != 0
-                    paint.color = if (lit) Color.argb(170, 247, 211, 140) else Color.argb(65, 163, 190, 218)
-                    canvas.drawRect(wx, wy, wx + windowW, wy + windowH, paint)
-                    wx += windowW + gapX
-                    col++
+            var y = top + d(12f)
+            while (y + windowH < base - d(5f) && row < 14) {
+                for (col in 0 until cols) {
+                    val x = left + d(6f) + col * (windowW + gapX)
+                    if (x + windowW < right - d(3f)) {
+                        val lit = (i * 5 + row * 3 + col * 7) % 5 != 0
+                        paint.color = if (lit) Color.argb(155, 237, 199, 126) else Color.argb(48, 157, 190, 229)
+                        canvas.drawRect(x, y, x + windowW, y + windowH, paint)
+                        if (lit) {
+                            paint.color = Color.argb(45, 255, 242, 190)
+                            canvas.drawRect(x + d(1f), y + d(1f), x + windowW * 0.55f, y + d(2f), paint)
+                        }
+                    }
                 }
-                wy += windowH + gapY
+                y += windowH + gapY
                 row++
             }
         }
 
-        paint.color = Color.rgb(31, 39, 67)
-        canvas.drawRect(0f, skylineBase, w, h, paint)
-        paint.color = Color.argb(110, 184, 197, 217)
-        paint.strokeWidth = d(2f)
-        canvas.drawLine(0f, skylineBase, w, skylineBase, paint)
-        paint.color = Color.argb(30, 255, 255, 255)
-        for (i in 0..7) {
-            val x = w * ((i * 29 % 100) / 100f)
-            val y = h * (0.10f + ((i * 17 % 30) / 100f))
-            canvas.drawCircle(x, y, d(1.6f), paint)
-        }
+        paint.color = Color.argb(145, 17, 29, 58)
+        canvas.drawRect(0f, base, w, h, paint)
+        paint.color = Color.argb(75, 141, 174, 220)
+        paint.strokeWidth = d(1.5f)
+        canvas.drawLine(0f, base, w, base, paint)
     }
 
     private fun drawCrane(canvas: Canvas) {
         val w = width.toFloat()
         val railY = d(108f)
-        val railLeft = d(24f)
-        val railRight = w - d(24f)
+        val railLeft = d(22f)
+        val railRight = w - d(22f)
 
-        // A light overhead rail keeps the focus on the suspended building block.
-        paint.color = Color.rgb(45, 59, 79)
+        // Double-beam rail with supports and end stops.
+        paint.color = Color.argb(90, 7, 16, 35)
+        paint.strokeWidth = d(8f)
+        canvas.drawLine(railLeft, railY + d(3f), railRight, railY + d(3f), paint)
+        paint.color = Color.rgb(42, 57, 82)
         paint.strokeWidth = d(5f)
         paint.strokeCap = Paint.Cap.ROUND
         canvas.drawLine(railLeft, railY, railRight, railY, paint)
-        paint.strokeWidth = d(2f)
-        canvas.drawLine(railLeft + d(8f), railY + d(7f), railRight - d(8f), railY + d(7f), paint)
+        paint.color = Color.rgb(128, 157, 190)
+        paint.strokeWidth = d(1.4f)
+        canvas.drawLine(railLeft + d(4f), railY - d(2f), railRight - d(4f), railY - d(2f), paint)
 
-        paint.color = Color.rgb(237, 177, 83)
-        canvas.drawRoundRect(
-            RectF(craneX - d(13f), railY - d(10f), craneX + d(13f), railY + d(7f)),
-            d(4f), d(4f), paint
-        )
-        paint.color = Color.rgb(39, 48, 68)
-        canvas.drawCircle(craneX - d(7f), railY + d(8f), d(3.5f), paint)
-        canvas.drawCircle(craneX + d(7f), railY + d(8f), d(3.5f), paint)
+        for (i in 0..3) {
+            val x = railLeft + (railRight - railLeft) * (i / 3f)
+            paint.color = Color.argb(90, 12, 24, 48)
+            canvas.drawRect(x - d(2f), railY + d(5f), x + d(2f), railY + d(14f), paint)
+        }
+        paint.color = Color.rgb(229, 164, 77)
+        canvas.drawRoundRect(RectF(railLeft - d(4f), railY - d(7f), railLeft + d(4f), railY + d(7f)), d(2f), d(2f), paint)
+        canvas.drawRoundRect(RectF(railRight - d(4f), railY - d(7f), railRight + d(4f), railY + d(7f)), d(2f), d(2f), paint)
+
+        // Moving trolley: dark frame, amber housing, two visible wheels.
+        paint.color = Color.argb(100, 8, 16, 34)
+        canvas.drawRoundRect(RectF(craneX - d(17f), railY - d(7f), craneX + d(17f), railY + d(13f)), d(5f), d(5f), paint)
+        paint.color = Color.rgb(42, 54, 75)
+        canvas.drawRoundRect(RectF(craneX - d(15f), railY - d(10f), craneX + d(15f), railY + d(9f)), d(4f), d(4f), paint)
+        paint.color = Color.rgb(239, 179, 84)
+        canvas.drawRoundRect(RectF(craneX - d(12f), railY - d(8f), craneX + d(12f), railY + d(5f)), d(3f), d(3f), paint)
+        paint.color = Color.rgb(255, 221, 143)
+        canvas.drawRect(craneX - d(8f), railY - d(6f), craneX + d(7f), railY - d(4f), paint)
+        paint.color = Color.rgb(34, 45, 66)
+        canvas.drawCircle(craneX - d(8f), railY + d(9f), d(4f), paint)
+        canvas.drawCircle(craneX + d(8f), railY + d(9f), d(4f), paint)
+        paint.color = Color.rgb(159, 181, 207)
+        canvas.drawCircle(craneX - d(8f), railY + d(9f), d(1.5f), paint)
+        canvas.drawCircle(craneX + d(8f), railY + d(9f), d(1.5f), paint)
+        paint.strokeCap = Paint.Cap.BUTT
+    }
+
+    private fun drawWindStreaks(canvas: Canvas) {
+        if (windRemaining <= 0f || currentWindEnvelope < 0.04f) return
+        val direction = windDirection
+        val alpha = (95f * currentWindEnvelope).toInt().coerceIn(0, 100)
+        val drift = (windElapsed * d(76f)) % d(54f)
+        paint.color = Color.argb(alpha, 200, 226, 255)
+        paint.strokeWidth = d(1.4f)
+        paint.strokeCap = Paint.Cap.ROUND
+        for (i in 0..4) {
+            val y = movingCenterY - d(38f) + i * d(17f)
+            val offset = drift + i * d(13f)
+            val startX = if (direction > 0f) {
+                movingCenterX - d(86f) - offset
+            } else {
+                movingCenterX + d(86f) + offset
+            }
+            val endX = startX + direction * d(27f)
+            canvas.drawLine(startX, y, endX, y - d(2f), paint)
+        }
         paint.strokeCap = Paint.Cap.BUTT
     }
 
@@ -554,53 +662,125 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
             centerX + blockW / 2f,
             centerY + blockH / 2f
         )
+        val body = floorColors[index % floorColors.size]
+        val dark = Color.rgb(24, 35, 61)
+        val sideShade = Color.rgb(39, 53, 80)
+
+        // Compact drop shadow and deep lower edge add depth without changing hitboxes.
         paint.style = Paint.Style.FILL
         paint.shader = null
-        paint.color = floorColors[index % floorColors.size]
-        canvas.drawRect(rect, paint)
+        paint.color = Color.argb(105, 5, 12, 29)
+        canvas.drawRoundRect(
+            RectF(rect.left + d(3f), rect.top + d(4f), rect.right + d(3f), rect.bottom + d(4f)),
+            d(3f), d(3f), paint
+        )
 
-        paint.color = Color.argb(90, 255, 255, 255)
-        canvas.drawRect(rect.left, rect.top, rect.right, rect.top + d(5f), paint)
-        paint.color = Color.argb(95, 22, 34, 57)
-        canvas.drawRect(rect.left, rect.bottom - d(6f), rect.right, rect.bottom, paint)
+        paint.color = dark
+        canvas.drawRoundRect(rect, d(3f), d(3f), paint)
+        val face = RectF(rect.left + d(2f), rect.top + d(2f), rect.right - d(2f), rect.bottom - d(2f))
+        paint.shader = android.graphics.LinearGradient(
+            face.left, face.top, face.right, face.bottom,
+            Color.rgb(
+                min(255, Color.red(body) + 32),
+                min(255, Color.green(body) + 32),
+                min(255, Color.blue(body) + 32)
+            ),
+            body,
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(face, d(2f), d(2f), paint)
+        paint.shader = null
 
-        val insetX = blockW * 0.10f
-        val columns = if (blockW < d(58f)) 2 else 3
-        val gapX = blockW * 0.045f
-        val windowW = (blockW - insetX * 2f - gapX * (columns - 1)) / columns
-        val windowH = blockH * 0.25f
-        val gapY = blockH * 0.10f
-        val firstY = centerY - blockH * 0.29f
+        // Side bevel, bright roof lip and a dark plinth make each floor read as a little building.
+        val bevelW = min(d(7f), face.width() * 0.12f)
+        paint.color = sideShade
+        canvas.drawRect(face.right - bevelW, face.top + d(2f), face.right, face.bottom - d(2f), paint)
+        paint.color = Color.argb(150, 255, 255, 255)
+        canvas.drawRect(face.left + d(2f), face.top + d(2f), face.right - d(2f), face.top + d(3.5f), paint)
+        paint.color = Color.argb(150, 18, 28, 51)
+        canvas.drawRect(face.left + d(2f), face.bottom - d(5f), face.right - d(2f), face.bottom - d(2f), paint)
+        paint.color = Color.argb(105, 255, 255, 255)
+        canvas.drawRect(face.left + d(2f), face.top + d(5f), face.left + d(3.2f), face.bottom - d(6f), paint)
+
+        // Roof cap: a lit edge with a few rooftop fixtures.
+        val capHeight = min(d(7f), face.height() * 0.10f)
+        paint.color = Color.rgb(34, 45, 68)
+        canvas.drawRect(face.left + d(1f), face.top + capHeight, face.right - d(1f), face.top + capHeight + d(2f), paint)
+        paint.color = Color.rgb(255, 207, 123)
+        canvas.drawRect(face.left + d(3f), face.top + d(1f), face.right - d(3f), face.top + d(3f), paint)
+        if (index % 4 == 1 && face.width() > d(42f)) {
+            paint.color = Color.rgb(42, 54, 78)
+            canvas.drawRect(centerX - d(7f), face.top - d(5f), centerX + d(7f), face.top + d(1f), paint)
+            paint.color = Color.rgb(116, 151, 185)
+            canvas.drawRect(centerX - d(4f), face.top - d(4f), centerX - d(2f), face.top - d(1f), paint)
+        } else if (index % 5 == 2 && face.width() > d(58f)) {
+            paint.color = Color.rgb(47, 62, 88)
+            canvas.drawRect(face.left + d(7f), face.top - d(4f), face.left + d(12f), face.top + d(1f), paint)
+            canvas.drawRect(face.right - d(12f), face.top - d(4f), face.right - d(7f), face.top + d(1f), paint)
+        }
+
+        val insetX = max(d(4f), face.width() * 0.09f)
+        val columns = when {
+            face.width() >= d(78f) -> 3
+            face.width() >= d(43f) -> 2
+            else -> 1
+        }
+        val gapX = max(d(3f), face.width() * 0.035f)
+        val usableWindowWidth = (face.width() - insetX * 2f - gapX * (columns - 1)).coerceAtLeast(d(7f))
+        val windowW = usableWindowWidth / columns
+        val windowH = min(d(20f), face.height() * 0.24f)
+        val gapY = max(d(5f), face.height() * 0.08f)
+        val firstY = face.top + capHeight + d(7f)
+
         for (row in 0..1) {
             for (col in 0 until columns) {
-                val left = rect.left + insetX + col * (windowW + gapX)
+                val left = face.left + insetX + col * (windowW + gapX)
                 val top = firstY + row * (windowH + gapY)
-                val window = RectF(left, top, left + windowW, top + windowH)
-                paint.color = Color.rgb(34, 50, 78)
-                canvas.drawRect(window, paint)
-                val glassInset = max(d(2f), windowW * 0.08f)
-                val inner = RectF(
-                    window.left + glassInset,
-                    window.top + glassInset,
-                    window.right - glassInset,
-                    window.bottom - glassInset
+                val window = RectF(
+                    left,
+                    top,
+                    min(face.right - d(3f), left + windowW),
+                    min(face.bottom - d(7f), top + windowH)
                 )
-                paint.color = if ((index + row + col) % 4 == 0) {
-                    Color.rgb(250, 210, 135)
-                } else {
-                    Color.rgb(171, 220, 237)
-                }
-                canvas.drawRect(inner, paint)
-                paint.color = Color.argb(80, 255, 255, 255)
-                canvas.drawRect(inner.left, inner.top, inner.right, inner.top + d(2f), paint)
+                if (window.width() < d(4f) || window.height() < d(4f)) continue
+
+                // Dark metal frame and a blue glass pane with warm interior lights.
+                paint.color = Color.rgb(24, 35, 58)
+                canvas.drawRect(window, paint)
+                val glass = RectF(
+                    window.left + d(1.5f),
+                    window.top + d(1.5f),
+                    window.right - d(1.5f),
+                    window.bottom - d(1.5f)
+                )
+                val lit = (index * 7 + row * 3 + col * 5) % 5 != 0
+                paint.shader = android.graphics.LinearGradient(
+                    glass.left, glass.top, glass.right, glass.bottom,
+                    if (lit) Color.rgb(255, 219, 148) else Color.rgb(116, 166, 207),
+                    if (lit) Color.rgb(210, 135, 85) else Color.rgb(52, 94, 143),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(glass, paint)
+                paint.shader = null
+                paint.color = Color.argb(95, 255, 255, 255)
+                canvas.drawRect(glass.left + d(1f), glass.top + d(1f), glass.right - d(1f), glass.top + d(2f), paint)
+                paint.color = Color.argb(130, 23, 36, 60)
+                canvas.drawRect(glass.centerX() - d(0.7f), glass.top, glass.centerX() + d(0.7f), glass.bottom, paint)
+                canvas.drawRect(glass.left, glass.centerY() - d(0.7f), glass.right, glass.centerY() + d(0.7f), paint)
             }
         }
 
-        paint.color = Color.argb(175, 27, 38, 63)
+        // Corner rivets and a thin outer highlight finish the pixel-like façade.
+        val rivetSize = d(1.7f)
+        paint.color = Color.argb(175, 255, 224, 155)
+        canvas.drawRect(face.left + d(3f), face.top + d(4f), face.left + d(3f) + rivetSize, face.top + d(4f) + rivetSize, paint)
+        canvas.drawRect(face.right - d(3f) - rivetSize, face.top + d(4f), face.right - d(3f), face.top + d(4f) + rivetSize, paint)
+        paint.color = Color.argb(210, 11, 20, 39)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = d(2f)
-        canvas.drawRect(rect, paint)
+        paint.strokeWidth = d(1.5f)
+        canvas.drawRoundRect(rect, d(3f), d(3f), paint)
         paint.style = Paint.Style.FILL
+        paint.shader = null
         canvas.restore()
     }
 
@@ -738,8 +918,15 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
 
     private fun drawHud(canvas: Canvas) {
         val w = width.toFloat()
-        paint.color = Color.argb(150, 17, 26, 49)
-        canvas.drawRoundRect(RectF(d(12f), d(9f), w - d(12f), d(94f)), d(15f), d(15f), paint)
+        paint.color = Color.argb(205, 15, 27, 53)
+        canvas.drawRoundRect(RectF(d(12f), d(9f), w - d(12f), d(94f)), d(12f), d(12f), paint)
+        paint.color = Color.argb(150, 133, 166, 210)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = d(1f)
+        canvas.drawRoundRect(RectF(d(12f), d(9f), w - d(12f), d(94f)), d(12f), d(12f), paint)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(85, 255, 255, 255)
+        canvas.drawRect(d(24f), d(15f), w - d(24f), d(16f), paint)
 
         drawCenteredText(canvas, "Этажей: " + score, w * 0.5f, d(32f), 21f, Color.WHITE)
         drawCenteredText(canvas, "Время: " + timeLeft.toInt() + "с", w * 0.26f, d(58f), 14f, Color.WHITE)
