@@ -384,8 +384,8 @@ public:
         DrawPanorama(sceneSize, seconds);
         DrawFallingSnow(sceneSize, seconds);
         DrawPonies(sceneSize, seconds, screenNumber);
-        if (debugOverlay) DrawDebugOverlay(sceneSize);
         DrawFooter(sceneSize, paused, screenNumber, screenCount, fps);
+        if (debugOverlay) DrawDebugOverlay(sceneSize);
 
         if (target_->EndDraw() == D2DERR_RECREATE_TARGET) ReleaseTarget();
     }
@@ -798,7 +798,7 @@ private:
         const float visiblePonyHeight = std::clamp(std::min(s.width, s.height) * 0.075f,
                                                    68.0f, 84.0f) * debugPonyScale_;
         std::wostringstream line;
-        line << L"DEBUG  Y=" << static_cast<int>(std::lround(y))
+        line << L"НАСТРОЙКА  Y=" << static_cast<int>(std::lround(y))
              << L" px  (" << std::fixed << std::setprecision(1) << normalizedY
              << L"%)   offset=" << std::showpos << std::setprecision(1)
              << debugLineOffsetTexturePixels_ << L" texture px"
@@ -1024,6 +1024,7 @@ private:
                 const float y = static_cast<float>(GET_Y_LPARAM(lp));
                 if (std::abs(y - previewRenderer_.DebugBaselineY()) <= 26.0f) {
                     draggingDebugLine_ = true;
+                    SetFocus(hwnd_);
                     SetCapture(hwnd_);
                     previewRenderer_.SetDebugBaselineFromScreenY(y);
                     InvalidateRect(hwnd_, nullptr, FALSE);
