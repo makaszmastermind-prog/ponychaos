@@ -13,6 +13,11 @@ target_link_libraries(PonyChaosDesktop PRIVATE d2d1 dwrite windowscodecs ole32 s
 
 if(MSVC)
     target_compile_options(PonyChaosDesktop PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
+    # Link the MSVC runtime statically so the portable ZIP does not depend on
+    # a separately installed Visual C++ Redistributable.
+    set_property(TARGET PonyChaosDesktop PROPERTY
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    )
 endif()
 
 set_target_properties(PonyChaosDesktop PROPERTIES
