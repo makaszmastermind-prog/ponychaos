@@ -2058,6 +2058,10 @@ private:
             75U, 90U, 120U, 144U, 165U, 240U
         };
 
+        CreateSettingsControl(L"STATIC", L"Частота кадров для каждого монитора",
+            SS_LEFT, 0, left, y, 600, 22);
+        y += 28;
+
         if (displayMonitors_.empty()) {
             CreateSettingsControl(L"STATIC", L"Мониторы не обнаружены.",
                 SS_LEFT, 0, left, y, 450, 24);
@@ -2073,19 +2077,18 @@ private:
                 std::to_wstring(width) + L"x" + std::to_wstring(height) +
                 L"  " + std::to_wstring(monitor.refreshHz) + L" Гц";
             CreateSettingsControl(L"STATIC", title.c_str(), SS_LEFT,
-                0, left, y, 470, 22);
+                0, left, y, 650, 22);
 
             HWND combo = CreateSettingsControl(L"COMBOBOX", L"",
                 CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP | ES_AUTOHSCROLL,
-                3100 + static_cast<int>(i), left, y + 24, 230, 250);
-            UINT selectedFps = monitor.configuredFps == kFpsNotConfigured
+                3100 + static_cast<int>(i), left, y + 24, 245, 250);
+            const UINT selectedFps = monitor.configuredFps == kFpsNotConfigured
                 ? std::clamp(monitor.refreshHz, 15U, 240U)
                 : monitor.configuredFps;
             int selectedIndex = 0;
-            for (size_t option = 0; option < fpsChoices.size(); ++option) {
-                const UINT fps = fpsChoices[option];
+            for (const UINT fps : fpsChoices) {
                 const std::wstring label = fps == 0
-                    ? L"Авто — адаптация под нагрузку"
+                    ? L"Авто — адаптация при просадках"
                     : std::to_wstring(fps) + L" FPS";
                 const LRESULT index = SendMessageW(combo, CB_ADDSTRING, 0,
                     reinterpret_cast<LPARAM>(label.c_str()));
@@ -2093,8 +2096,6 @@ private:
                     static_cast<LPARAM>(fps));
                 if (fps == selectedFps) selectedIndex = static_cast<int>(index);
             }
-            // Preserve any active display refresh rate or previously stored
-            // custom cap even when it is not one of the common presets.
             if (selectedFps != 0 &&
                 std::find(fpsChoices.begin(), fpsChoices.end(), selectedFps) == fpsChoices.end()) {
                 const std::wstring label = std::to_wstring(selectedFps) + L" FPS";
@@ -2109,24 +2110,83 @@ private:
             y += rowHeight;
         }
 
-        const auto backgroundPath = SelectedPanoramaAssetPath().wstring();
-        const std::wstring backgroundLabel = L"Фон: " + backgroundPath;
+        showFpsCheckbox_ = CreateSettingsControl(L"BUTTON", L"Показывать FPS на обоях",
+            BS_AUTOCHECKBOX | WS_TABSTOP, kSettingsShowFps,
+            left, y, 220, 26);
+        SendMessageW(showFpsCheckbox_, BM_SETCHECK,
+            ReadShowFpsSetting() ? BST_CHECKED : BST_UNCHECKED, 0);
+        fpsColorButton_ = CreateSettingsControl(L"BUTTON", L"Цвет счётчика…",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsFpsColor,
+            left + 240, y - 2, 150, 30);
+        y += 38;
+
+        CreateSettingsControl(L"STATIC", L"Внешний вид (настраивается здесь, без отдельного калибратора)",
+            SS_LEFT, 0, left, y, 680, 22);
+        y += 28;
+
+        CreateSettingsControl(L"STATIC", L"Масштаб фона:", SS_LEFT, 0,
+            left, y + 4, 160, 24);
+        sceneBackgroundValue_ = CreateSettingsControl(L"STATIC", L"100%",
+            SS_LEFT, 0, left + 165, y + 4, 60, 24);
+        CreateSettingsControl(L"BUTTON", L"−5%", BS_PUSHBUTTON,
+            kSettingsBgDown, left + 240, y, 70, 30);
+        CreateSettingsControl(L"BUTTON", L"+5%", BS_PUSHBUTTON,
+            kSettingsBgUp, left + 316, y, 70, 30);
+        y += 36;
+
+        CreateSettingsControl(L"STATIC", L"Размер пони:", SS_LEFT, 0,
+            left, y + 4, 160, 24);
+        scenePonyValue_ = CreateSettingsControl(L"STATIC", L"100%",
+            SS_LEFT, 0, left + 165, y + 4, 60, 24);
+        CreateSettingsControl(L"BUTTON", L"−5%", BS_PUSHBUTTON,
+            kSettingsPonyDown, left + 240, y, 70, 30);
+        CreateSettingsControl(L"BUTTON", L"+5%", BS_PUSHBUTTON,
+            kSettingsPonyUp, left + 316, y, 70, 30);
+        y += 36;
+
+        CreateSettingsControl(L"STATIC", L"Положение линии снега:", SS_LEFT, 0,
+            left, y + 4, 190, 24);
+        sceneLineValue_ = CreateSettingsControl(L"STATIC", L"0 px",
+            SS_LEFT, 0, left + 195, y + 4, 70, 24);
+        CreateSettingsControl(L"BUTTON", L"Выше 1 px", BS_PUSHBUTTON,
+            kSettingsLineUp, left + 275, y, 95, 30);
+        CreateSettingsControl(L"BUTTON", L"Ниже 1 px", BS_PUSHBUTTON,
+            kSettingsLineDown, left + 377, y, 95, 30);
+        CreateSettingsControl(L"BUTTON", L"Сброс вида", BS_PUSHBUTTON,
+            kSettingsSceneReset, left + 480, y, 110, 30);
+        y += 40;
+        UpdateSceneSettingsLabels();
+
+        const std::wstring backgroundLabel = L"Текущий фон: " +
+            SelectedPanoramaAssetPath().filename().wstring();
         CreateSettingsControl(L"STATIC", backgroundLabel.c_str(), SS_LEFT,
-            0, left, y + 3, 560, 34);
+            0, left, y, 650, 22);
+        y += 28;
+
+        CreateSettingsControl(L"BUTTON", L"Выбрать фон…", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsBackground, left, y, 135, 32);
+        CreateSettingsControl(L"BUTTON", L"Добавить GIF-пони…", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsAddPonies, left + 144, y, 150, 32);
+        CreateSettingsControl(L"BUTTON", L"Открыть библиотеку (165)", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsOpenLibrary, left + 302, y, 170, 32);
         y += 40;
 
-        CreateSettingsControl(L"BUTTON", L"Сохранить FPS", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsApply, left, y, 118, 32);
-        CreateSettingsControl(L"BUTTON", L"Выбрать свой фон…", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsBackground, left + 126, y, 142, 32);
-        CreateSettingsControl(L"BUTTON", L"Добавить GIF-пони…", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsAddPonies, left + 276, y, 142, 32);
-        y += 40;
-        CreateSettingsControl(L"BUTTON", L"Открыть папку Pony Chaos", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsOpenData, left, y, 190, 32);
+        CreateSettingsControl(L"BUTTON", L"Папка активных пони", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsOpenPonies, left, y, 170, 32);
+        CreateSettingsControl(L"BUTTON", L"Папка фонов", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsOpenBackgrounds, left + 179, y, 130, 32);
+        CreateSettingsControl(L"BUTTON", L"Все файлы Pony Chaos", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsOpenData, left + 318, y, 175, 32);
         CreateSettingsControl(L"BUTTON", L"Закрыть", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsClose, left + 198, y, 100, 32);
-        SetWindowPos(settingsHwnd_, nullptr, 0, 0, 620, y + 80,
+            kSettingsClose, left + 502, y, 90, 32);
+        y += 44;
+
+        CreateSettingsControl(L"BUTTON", L"Сохранить FPS", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsApply, left, y, 135, 32);
+        CreateSettingsControl(L"STATIC", L"По умолчанию выбран FPS монитора; «Авто» включается отдельно.",
+            SS_LEFT, 0, left + 146, y + 5, 550, 24);
+
+        SetWindowPos(settingsHwnd_, nullptr, 0, 0, 760, y + 75,
             SWP_NOMOVE | SWP_NOZORDER);
     }
 
