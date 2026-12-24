@@ -597,6 +597,11 @@ public:
         }
 
         fpsVisible_ = ReadShowFpsSetting();
+        snowEnabled_ = ReadSnowEnabledSetting();
+        calibrationLineVisible_ = ReadCalibrationLineEnabledSetting();
+        ponyCountSetting_ = ReadSceneIntSetting(L"PonyCount", 0, 0, 24);
+        ponySwitchSeconds_ = static_cast<UINT>(
+            ReadSceneIntSetting(L"PonySwitchSeconds", 45, 5, 3600));
         const COLORREF fpsColor = ReadFpsColorSetting();
         fpsColor_ = C(GetRValue(fpsColor), GetGValue(fpsColor), GetBValue(fpsColor));
         debugBackgroundScale_ = ReadSceneFloatSetting(L"BackgroundScale", 1.0f, 0.5f, 3.0f);
@@ -729,10 +734,10 @@ public:
         const D2D1_SIZE_F sceneSize = target_->GetSize();
         DrawSky(sceneSize, seconds);
         DrawPanorama(sceneSize, seconds);
-        if (ReadSnowEnabledSetting()) DrawFallingSnow(sceneSize, seconds);
+        if (snowEnabled_) DrawFallingSnow(sceneSize, seconds);
         DrawPonies(sceneSize, seconds, screenNumber);
         DrawFooter(sceneSize, paused, screenNumber, screenCount, targetFps, measuredFps);
-        if (debugOverlay) DrawDebugOverlay(sceneSize);
+        if (debugOverlay || calibrationLineVisible_) DrawDebugOverlay(sceneSize);
 
         if (target_->EndDraw() == D2DERR_RECREATE_TARGET) ReleaseTarget();
     }
@@ -1192,14 +1197,12 @@ private:
         const float slotWidth = std::clamp(scaledDesiredHeight * 2.0f, 100.0f, 420.0f);
         const float margin = std::clamp(std::min(s.width, s.height) * 0.015f, 6.0f, 14.0f);
         const float availableWidth = std::max(1.0f, s.width - margin * 2.0f);
-        const int configuredCount = ReadSceneIntSetting(L"PonyCount", 0, 0, 24);
+        const int configuredCount = ponyCountSetting_;
         const unsigned int count = configuredCount == 0
             ? std::clamp(static_cast<unsigned int>(std::floor(availableWidth / slotWidth)), 1U, 24U)
             : static_cast<unsigned int>(configuredCount);
         const float cellWidth = availableWidth / static_cast<float>(count);
-        const unsigned int switchSeconds = static_cast<unsigned int>(
-            ReadSceneIntSetting(L"PonySwitchSeconds", 45, 5, 3600));
-        const unsigned int switchPeriod = std::max(1U, switchSeconds);
+        const unsigned int switchPeriod = std::max(1U, ponySwitchSeconds_);
         const LONG baseline = static_cast<LONG>(std::lround(groundY));
 
         for (unsigned int i = 0; i < count; ++i) {
@@ -1325,6 +1328,10 @@ private:
     float debugPonyScale_ = 1.0f;
     float debugBackgroundScale_ = 1.0f;
     bool fpsVisible_ = true;
+    bool snowEnabled_ = true;
+    bool calibrationLineVisible_ = false;
+    int ponyCountSetting_ = 0;
+    UINT ponySwitchSeconds_ = 45;
     D2D1_COLOR_F fpsColor_ = C(255, 224, 72);
     D2D1_COLOR_F panoramaTopColor_ = C(10, 23, 101);
 };
