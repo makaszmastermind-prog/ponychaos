@@ -1,0 +1,54 @@
+name: Pony Chaos Desktop Windows Build
+
+on:
+  push:
+    branches:
+      - "desktop/windows-live-wallpaper-*"
+    paths:
+      - "desktop/windows/**"
+      - ".github/workflows/pony-chaos-desktop-windows.yml"
+  pull_request:
+    paths:
+      - "desktop/windows/**"
+      - ".github/workflows/pony-chaos-desktop-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -S desktop/windows -B build/desktop -A x64
+
+      - name: Build Release
+        run: cmake --build build/desktop --config Release --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build/desktop -C Release --output-on-failure
+
+      - name: Assemble portable package
+        shell: pwsh
+        run: |
+          $package = "build/desktop/package"
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          if (Test-Path "desktop/windows/assets") {
+            Copy-Item "desktop/windows/assets" "$package/assets" -Recurse -Force
+          }
+          if (Test-Path "desktop/windows/README.md") {
+            Copy-Item "desktop/windows/README.md" "$package/README.md" -Force
+          }
+          Compress-Archive -Path "$package/*" -DestinationPath "Pony-Chaos-Desktop-v0.1.14.zip" -Force
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pony-Chaos-Desktop-v0.1.14
+          path: Pony-Chaos-Desktop-v0.1.14.zip
+          if-no-files-found: error
+          retention-days: 14
