@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - "desktop/windows-live-wallpaper"
-      - "desktop/windows-live-wallpaper-0.1.7"
+      - "desktop/windows-live-wallpaper-0.1.8"
     paths:
       - "desktop/windows/**"
       - ".github/workflows/pony-chaos-desktop-fix.yml"
@@ -45,7 +45,7 @@ jobs:
           }
 
           $ponyNames = @("pony31.gif", "pony2.gif", "pony10.gif", "pony20.gif", "pony25.gif", "pony30.gif", "pony5.gif")
-          $package = "Pony-Chaos-Desktop-v0.1.7-Windows-x64"
+          $package = "Pony-Chaos-Desktop-v0.1.8-Windows-x64"
           New-Item -ItemType Directory -Force -Path "$package/assets/ponies" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
           Copy-Item $background "$package/assets/panorama.png"
@@ -57,11 +57,16 @@ jobs:
             Copy-Item $ponyPath "$package/assets/ponies/$ponyName"
           }
           Copy-Item "desktop/windows/README.md" "$package/README.md"
+          @'
+          @echo off
+          cd /d "%~dp0"
+          start "" "%~dp0PonyChaosDesktop.exe" --debug
+          '@ | Set-Content -Encoding Ascii "$package/PonyChaosDesktop-Debug.bat"
           python -m pip install --disable-pip-version-check Pillow
           @'
           from pathlib import Path
           from PIL import Image
-          root = Path(r"Pony-Chaos-Desktop-v0.1.7-Windows-x64")
+          root = Path(r"Pony-Chaos-Desktop-v0.1.8-Windows-x64")
           panorama = root / "assets" / "panorama.png"
           with Image.open(panorama) as img:
               assert img.format == "PNG" and img.width >= 640 and img.height >= 90
@@ -80,7 +85,7 @@ jobs:
       - name: Upload Windows ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Pony-Chaos-Desktop-v0.1.7-Windows-x64
-          path: Pony-Chaos-Desktop-v0.1.7-Windows-x64.zip
+          name: Pony-Chaos-Desktop-v0.1.8-Windows-x64
+          path: Pony-Chaos-Desktop-v0.1.8-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
