@@ -42,7 +42,7 @@ class ArcadeExtraActivity : Activity() {
         val (title, rules, view) = when (game) {
             GAME_TOWER -> Triple(
                 "Башня с крана",
-                "У тебя 30 секунд и 3 ошибки. Этаж на кране качается как маятник — нажми на игровое поле, чтобы отпустить его. Если центр блока близок к центру предыдущего этажа, он установится целиком, сохранив размер и фактическое смещение, и даст больше времени (до 3 секунд за точное попадание). За сильный промах блок падает и считается ошибкой. Время можно накопить до 60 секунд.",
+                "У тебя 30 секунд и 3 ошибки. Нажми на игровое поле, чтобы отпустить качающийся этаж. При неточном попадании выступающие края срезаются: следующий этаж будет равен площади пересечения двух блоков, поэтому башня может постепенно сужаться. Слишком маленькое перекрытие считается промахом. В случайные моменты налетает порыв ветра и усиливает раскачивание груза. За точное попадание даётся больше времени, максимум — 60 секунд.",
                 TowerStackView(this)
             )
             GAME_JUMP -> Triple(
@@ -338,7 +338,8 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
         var velocityX: Float,
         var velocityY: Float,
         var angle: Float,
-        var angularVelocity: Float
+        var angularVelocity: Float,
+        val blockWidth: Float
     )
 
     private val layers = mutableListOf<RectF>()
@@ -354,6 +355,13 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
     private var cranePhase = -1.2f
     private var pendulumAngle = 0.28f
     private var pendulumVelocity = 0.2f
+    private var windCountdown = 5f
+    private var windRemaining = 0f
+    private var windTotalDuration = 0f
+    private var windElapsed = 0f
+    private var windDirection = 1f
+    private var windStrength = 0f
+    private var currentWindEnvelope = 0f
     private var movingCenterX = 0f
     private var movingCenterY = 0f
     private var cameraOffset = 0f
@@ -380,6 +388,13 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
         cranePhase = -1.2f
         pendulumAngle = 0.28f
         pendulumVelocity = 0.2f
+        windCountdown = 4.5f + Random.nextFloat() * 4f
+        windRemaining = 0f
+        windTotalDuration = 0f
+        windElapsed = 0f
+        windDirection = if (Random.nextBoolean()) 1f else -1f
+        windStrength = 0f
+        currentWindEnvelope = 0f
         gameOver = false
         gameOverTitle = "Башня остановилась"
         initialized = false
@@ -389,8 +404,8 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
 
     private fun initialize() {
         if (initialized || width <= 0 || height <= 0) return
-        blockWidth = min(width * 0.43f, d(154f))
-        blockHeight = blockWidth * 0.60f
+        blockWidth = min(width * 0.25f, d(104f))
+        blockHeight = blockWidth * 0.90f
         val center = width * 0.5f
         val baseTop = height - d(116f) - blockHeight
         layers.add(RectF(center - blockWidth / 2f, baseTop, center + blockWidth / 2f, baseTop + blockHeight))
@@ -413,12 +428,12 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
             val top = rect.top + cameraOffset
             val bottom = rect.bottom + cameraOffset
             if (bottom >= -d(8f) && top <= height + d(8f)) {
-                drawBuildingBlock(canvas, rect.centerX(), (top + bottom) * 0.5f, blockWidth, blockHeight, index, 0f)
+                drawBuildingBlock(canvas, rect.centerX(), (top + bottom) * 0.5f, rect.width(), blockHeight, index, 0f)
             }
         }
 
         fallingBlocks.forEachIndexed { index, block ->
-            drawBuildingBlock(canvas, block.centerX, block.centerY, blockWidth, blockHeight, score + index + 1, block.angle)
+            drawBuildingBlock(canvas, block.centerX, block.centerY, block.blockWidth, blockHeight, score + index + 1, block.angle)
         }
 
         if (!gameOver) {
@@ -428,7 +443,7 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
             canvas.drawLine(craneX, pivotY, movingCenterX, movingCenterY - blockHeight * 0.48f, paint)
             paint.color = Color.rgb(242, 188, 102)
             canvas.drawCircle(craneX, pivotY, d(5f), paint)
-            drawBuildingBlock(canvas, movingCenterX, movingCenterY, blockWidth, blockHeight, score + 1, pendulumAngle * 0.22f)
+            drawBuildingBlock(canvas, movingCenterX, movingCenterY, layers.last().width(), blockHeight, score + 1, pendulumAngle * 0.40f)
         }
 
         drawHud(canvas)
@@ -498,26 +513,27 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
 
     private fun drawCrane(canvas: Canvas) {
         val w = width.toFloat()
-        val h = height.toFloat()
-        val boomY = d(108f)
+        val railY = d(108f)
+        val railLeft = d(24f)
+        val railRight = w - d(24f)
 
-        paint.color = Color.rgb(54, 67, 87)
-        paint.strokeWidth = d(6f)
-        paint.strokeCap = Paint.Cap.SQUARE
-        canvas.drawLine(d(18f), boomY, w - d(16f), boomY, paint)
-        canvas.drawLine(d(28f), boomY, d(28f), h * 0.86f, paint)
-        paint.strokeWidth = d(4f)
-        canvas.drawLine(d(28f), boomY, d(96f), d(56f), paint)
-        canvas.drawLine(d(96f), d(56f), d(162f), boomY, paint)
-        canvas.drawLine(d(28f), h * 0.44f, d(96f), boomY, paint)
-        canvas.drawLine(d(96f), boomY, d(28f), h * 0.72f, paint)
-        canvas.drawLine(w - d(18f), boomY, w - d(18f), boomY + d(24f), paint)
+        // A light overhead rail keeps the focus on the suspended building block.
+        paint.color = Color.rgb(45, 59, 79)
+        paint.strokeWidth = d(5f)
+        paint.strokeCap = Paint.Cap.ROUND
+        canvas.drawLine(railLeft, railY, railRight, railY, paint)
+        paint.strokeWidth = d(2f)
+        canvas.drawLine(railLeft + d(8f), railY + d(7f), railRight - d(8f), railY + d(7f), paint)
 
         paint.color = Color.rgb(237, 177, 83)
-        canvas.drawRect(craneX - d(13f), boomY - d(10f), craneX + d(13f), boomY + d(5f), paint)
+        canvas.drawRoundRect(
+            RectF(craneX - d(13f), railY - d(10f), craneX + d(13f), railY + d(7f)),
+            d(4f), d(4f), paint
+        )
         paint.color = Color.rgb(39, 48, 68)
-        canvas.drawCircle(craneX - d(7f), boomY + d(6f), d(4f), paint)
-        canvas.drawCircle(craneX + d(7f), boomY + d(6f), d(4f), paint)
+        canvas.drawCircle(craneX - d(7f), railY + d(8f), d(3.5f), paint)
+        canvas.drawCircle(craneX + d(7f), railY + d(8f), d(3.5f), paint)
+        paint.strokeCap = Paint.Cap.BUTT
     }
 
     private fun drawBuildingBlock(
@@ -549,13 +565,14 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
         canvas.drawRect(rect.left, rect.bottom - d(6f), rect.right, rect.bottom, paint)
 
         val insetX = blockW * 0.10f
+        val columns = if (blockW < d(58f)) 2 else 3
         val gapX = blockW * 0.045f
-        val windowW = (blockW - insetX * 2f - gapX * 2f) / 3f
+        val windowW = (blockW - insetX * 2f - gapX * (columns - 1)) / columns
         val windowH = blockH * 0.25f
         val gapY = blockH * 0.10f
         val firstY = centerY - blockH * 0.29f
         for (row in 0..1) {
-            for (col in 0..2) {
+            for (col in 0 until columns) {
                 val left = rect.left + insetX + col * (windowW + gapX)
                 val top = firstY + row * (windowH + gapY)
                 val window = RectF(left, top, left + windowW, top + windowH)
@@ -599,11 +616,35 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
                 gameOver = true
                 gameOverTitle = "Время вышло"
             } else {
-                val frequency = 0.78f + min(score.toFloat(), 35f) * 0.006f
-                val amplitude = width * 0.25f
+                val frequency = 0.58f + min(score.toFloat(), 35f) * 0.003f
+                val amplitude = width * 0.18f
                 cranePhase += frequency * dt
-                craneX = width * 0.5f + sin(cranePhase) * amplitude
-                val craneAcceleration = -amplitude * frequency * frequency * sin(cranePhase)
+                val baseCraneX = width * 0.5f + sin(cranePhase) * amplitude
+
+                windCountdown -= dt
+                if (windCountdown <= 0f && windRemaining <= 0f) {
+                    windTotalDuration = 1.4f + Random.nextFloat() * 1.5f
+                    windRemaining = windTotalDuration
+                    windElapsed = 0f
+                    windDirection = if (Random.nextBoolean()) 1f else -1f
+                    windStrength = 0.9f + Random.nextFloat() * 0.8f
+                    windCountdown = 7f + Random.nextFloat() * 7f
+                }
+
+                currentWindEnvelope = 0f
+                var windAcceleration = 0f
+                if (windRemaining > 0f) {
+                    windElapsed += dt
+                    val progress = (windElapsed / windTotalDuration).coerceIn(0f, 1f)
+                    currentWindEnvelope = sin(progress * 3.1415926f).coerceAtLeast(0f)
+                    windAcceleration = windDirection * windStrength * currentWindEnvelope
+                    windRemaining = (windTotalDuration - windElapsed).coerceAtLeast(0f)
+                }
+
+                craneX = baseCraneX + windDirection * d(14f) * currentWindEnvelope
+                val craneAcceleration =
+                    -amplitude * frequency * frequency * sin(cranePhase) +
+                    windAcceleration * d(115f)
 
                 val desiredTowerTop = height * 0.59f
                 cameraOffset = max(0f, desiredTowerTop - layers.last().top)
@@ -614,11 +655,11 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
                 val angularAcceleration =
                     -(gravity / ropeLength) * sin(pendulumAngle) -
                     (craneAcceleration / ropeLength) * cos(pendulumAngle) -
-                    0.78f * pendulumVelocity
-                pendulumVelocity = (pendulumVelocity + angularAcceleration * dt).coerceIn(-2.7f, 2.7f)
-                pendulumAngle = (pendulumAngle + pendulumVelocity * dt).coerceIn(-0.58f, 0.58f)
+                    0.90f * pendulumVelocity
+                pendulumVelocity = (pendulumVelocity + angularAcceleration * dt).coerceIn(-2.2f, 2.2f)
+                pendulumAngle = (pendulumAngle + pendulumVelocity * dt).coerceIn(-0.52f, 0.52f)
 
-                val half = blockWidth * 0.5f
+                val half = layers.last().width() * 0.5f
                 movingCenterX = (craneX + sin(pendulumAngle) * ropeLength)
                     .coerceIn(half + d(8f), width - half - d(8f))
                 movingCenterY = pivotY + cos(pendulumAngle) * ropeLength
@@ -646,17 +687,26 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
         }
 
         val previous = layers.last()
-        val offset = abs(movingCenterX - previous.centerX())
-        val allowedOffset = blockWidth * 0.34f
-        if (offset > allowedOffset) {
+        val activeWidth = previous.width()
+        val movingLeft = movingCenterX - activeWidth * 0.5f
+        val movingRight = movingCenterX + activeWidth * 0.5f
+        val overlapLeft = max(previous.left, movingLeft)
+        val overlapRight = min(previous.right, movingRight)
+        val overlapWidth = (overlapRight - overlapLeft).coerceAtLeast(0f)
+        val overlapRatio = (overlapWidth / activeWidth).coerceIn(0f, 1f)
+        val minimumOverlapRatio = 0.56f
+        val minimumFloorWidth = d(28f)
+
+        if (overlapRatio < minimumOverlapRatio || overlapWidth < minimumFloorWidth) {
             fallingBlocks.add(
                 FallingBlock(
                     movingCenterX,
                     movingCenterY,
-                    sin(pendulumAngle) * d(125f),
+                    sin(pendulumAngle) * d(135f) + windDirection * currentWindEnvelope * d(35f),
                     d(35f),
                     pendulumAngle * 0.35f,
-                    -pendulumVelocity * 0.8f
+                    -pendulumVelocity * 0.8f,
+                    activeWidth
                 )
             )
             mistakes++
@@ -665,29 +715,21 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
                 gameOver = true
                 gameOverTitle = "Лимит ошибок исчерпан"
             } else {
-                pendulumAngle = if (movingCenterX < previous.centerX()) -0.24f else 0.24f
-                pendulumVelocity = if (movingCenterX < previous.centerX()) 0.9f else -0.9f
+                pendulumAngle = if (movingCenterX < previous.centerX()) -0.18f else 0.18f
+                pendulumVelocity = if (movingCenterX < previous.centerX()) 0.55f else -0.55f
             }
         } else {
-            val accuracy = (1f - offset / allowedOffset).coerceIn(0f, 1f)
+            // The visible next floor is exactly the part that overlaps the previous floor.
+            val accuracy = ((overlapRatio - minimumOverlapRatio) / (1f - minimumOverlapRatio))
+                .coerceIn(0f, 1f)
             val bonus = 0.5f + accuracy * 2.5f
             val top = previous.top - blockHeight
-            val halfWidth = blockWidth * 0.5f
-            val placedCenterX = movingCenterX.coerceIn(
-                halfWidth + d(8f),
-                (width - halfWidth - d(8f)).coerceAtLeast(halfWidth + d(8f))
-            )
-            layers.add(RectF(
-                placedCenterX - halfWidth,
-                top,
-                placedCenterX + halfWidth,
-                top + blockHeight
-            ))
+            layers.add(RectF(overlapLeft, top, overlapRight, top + blockHeight))
             score++
             lastBonus = bonus
             timeLeft = min(maxTime, timeLeft + bonus)
-            pendulumAngle = if (Random.nextBoolean()) -0.22f else 0.22f
-            pendulumVelocity = if (Random.nextBoolean()) 0.95f else -0.95f
+            pendulumAngle = if (Random.nextBoolean()) -0.11f else 0.11f
+            pendulumVelocity = if (Random.nextBoolean()) 0.42f else -0.42f
         }
 
         lastFrame = SystemClock.uptimeMillis()
@@ -711,10 +753,12 @@ private class TowerStackView(context: Context) : ArcadeView(context) {
         canvas.drawRoundRect(RectF(bar.left, bar.top, bar.left + bar.width() * progress, bar.bottom), d(3f), d(3f), paint)
 
         val bonusTenths = (lastBonus * 10f).toInt()
-        val bonusText = if (lastBonus > 0f) {
+        val bonusText = if (windRemaining > 0f) {
+            if (windDirection < 0f) "Порыв ветра: ←" else "Порыв ветра: →"
+        } else if (lastBonus > 0f) {
             "Точность: +" + (bonusTenths / 10) + "," + (bonusTenths % 10) + "с"
         } else {
-            "Целься в центр этажа"
+            "Целься в перекрытие"
         }
         drawCenteredText(canvas, bonusText, w * 0.5f, d(91f), 11f, Color.rgb(236, 226, 190))
     }
