@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(PonyChaosDesktop VERSION 0.1.0 LANGUAGES CXX)
+project(PonyChaosDesktop VERSION 0.1.1 LANGUAGES CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "Pony Chaos Desktop currently targets Windows 10/11.")
@@ -12,7 +12,7 @@ target_compile_definitions(PonyChaosDesktop PRIVATE UNICODE _UNICODE WIN32_LEAN_
 target_link_libraries(PonyChaosDesktop PRIVATE d2d1 dwrite windowscodecs ole32 shell32 shlwapi advapi32 propsys)
 
 if(MSVC)
-    target_compile_options(PonyChaosDesktop PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
+    target_compile_options(PonyChaosDesktop PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus /utf-8)
     # Link the MSVC runtime statically so the portable ZIP does not depend on
     # a separately installed Visual C++ Redistributable.
     set_property(TARGET PonyChaosDesktop PROPERTY
