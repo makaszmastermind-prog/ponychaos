@@ -47,6 +47,16 @@ constexpr UINT kTrayMessage = WM_APP + 17;
 constexpr UINT kPauseCommand = 1001;
 constexpr UINT kStartupCommand = 1002;
 constexpr UINT kExitCommand = 1003;
+constexpr int kDebugEditY = 2101;
+constexpr int kDebugApplyY = 2102;
+constexpr int kDebugUp = 2103;
+constexpr int kDebugDown = 2104;
+constexpr int kDebugEditScale = 2105;
+constexpr int kDebugApplyScale = 2106;
+constexpr int kDebugScaleDown = 2107;
+constexpr int kDebugScaleUp = 2108;
+constexpr int kDebugReset = 2109;
+constexpr int kDebugClose = 2110;
 
 D2D1_COLOR_F C(BYTE r, BYTE g, BYTE b, BYTE a = 255) {
     return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
@@ -365,6 +375,12 @@ public:
     void AdjustDebugPonyScale(float delta) {
         debugPonyScale_ = std::clamp(debugPonyScale_ + delta, 0.35f, 3.0f);
     }
+
+    void SetDebugPonyScale(float value) {
+        debugPonyScale_ = std::clamp(value, 0.35f, 3.0f);
+    }
+
+    float GetDebugPonyScale() const { return debugPonyScale_; }
 
     void ResetDebugAdjustments() {
         debugLineOffsetTexturePixels_ = 0.0f;
@@ -784,39 +800,17 @@ private:
     }
 
     void DrawDebugOverlay(D2D1_SIZE_F s) {
-        if (!debugFormat_ || s.width <= 0.0f || s.height <= 0.0f) return;
+        if (s.width <= 0.0f || s.height <= 0.0f) return;
         const float y = std::clamp(DebugBaselineY(s), 0.0f, s.height);
-        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 4.0f), s.width,
-                         std::min(s.height, y + 4.0f)), C(255, 55, 75, 235));
-        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 1.0f), s.width,
-                         std::min(s.height, y + 1.0f)), C(255, 246, 245, 255));
 
-        const float artHeight = PanoramaHeight(s);
-        const float textureScale = (artHeight > 0.0f && panoramaHeight_ > 0)
-            ? artHeight / static_cast<float>(panoramaHeight_) : 1.0f;
-        const float normalizedY = s.height > 0.0f ? (y / s.height) * 100.0f : 0.0f;
-        const float visiblePonyHeight = std::clamp(std::min(s.width, s.height) * 0.075f,
-                                                   68.0f, 84.0f) * debugPonyScale_;
-        std::wostringstream line;
-        line << L"НАСТРОЙКА  Y=" << static_cast<int>(std::lround(y))
-             << L" px  (" << std::fixed << std::setprecision(1) << normalizedY
-             << L"%)   offset=" << std::showpos << std::setprecision(1)
-             << debugLineOffsetTexturePixels_ << L" texture px"
-             << L"   pony=" << std::noshowpos << std::setprecision(0)
-             << (debugPonyScale_ * 100.0f) << L"%  (~"
-             << visiblePonyHeight << L" px)";
-        const std::wstring lineText = line.str();
-        const std::wstring controls =
-            L"Перетащите красную линию мышью | Колесо: размер | ↑/↓: линия | +/-: размер | R: сброс | Esc: выход";
-        Fill(D2D1::RectF(14.0f, 14.0f, std::max(400.0f, std::min(s.width - 14.0f, 930.0f)), 91.0f),
-             C(9, 15, 42, 225));
-        brush_->SetColor(C(245, 248, 255, 255));
-        const auto first = D2D1::RectF(26.0f, 21.0f, std::max(400.0f, std::min(s.width - 24.0f, 920.0f)), 49.0f);
-        target_->DrawText(lineText.c_str(), static_cast<UINT32>(lineText.size()),
-                          debugFormat_.Get(), first, brush_.Get());
-        const auto second = D2D1::RectF(26.0f, 52.0f, std::max(400.0f, std::min(s.width - 24.0f, 920.0f)), 78.0f);
-        target_->DrawText(controls.c_str(), static_cast<UINT32>(controls.size()),
-                          debugFormat_.Get(), second, brush_.Get());
+        // A highly visible, independent calibration band. Its rendering must
+        // never depend on DirectWrite or any optional text resource.
+        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 8.0f), s.width,
+                         std::min(s.height, y + 8.0f)), C(255, 20, 35, 255));
+        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 3.0f), s.width,
+                         std::min(s.height, y + 3.0f)), C(255, 250, 225, 0));
+        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 1.0f), s.width,
+                         std::min(s.height, y + 1.0f)), C(255, 255, 255, 255));
     }
 
     void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int screenNumber,
@@ -938,6 +932,136 @@ private:
         return self ? self->Handle(hwnd, msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
     }
 
+    HWND AddDebugControl(LPCWSTR className, LPCWSTR caption, DWORD style,
+                         int id, int x, int y, int width, int height) {
+        HWND control = CreateWindowExW(0, className, caption,
+            WS_CHILD | WS_VISIBLE | style, x, y, width, height,
+            hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+            instance_, nullptr);
+        if (control) {
+            SendMessageW(control, WM_SETFONT,
+                reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+        }
+        return control;
+    }
+
+    void CreateDebugControls() {
+        if (!debug_ || debugControlsCreated_) return;
+        AddDebugControl(L"STATIC", L"Линия Y (экранные px):", SS_LEFT,
+            0, 12, 12, 150, 26);
+        debugYEdit_ = AddDebugControl(L"EDIT", L"0",
+            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+            kDebugEditY, 165, 9, 88, 27);
+        AddDebugControl(L"BUTTON", L"Применить Y", WS_TABSTOP | BS_PUSHBUTTON,
+            kDebugApplyY, 260, 9, 105, 28);
+        AddDebugControl(L"BUTTON", L"Выше", WS_TABSTOP | BS_PUSHBUTTON,
+            kDebugUp, 372, 9, 82, 28);
+        AddDebugControl(L"BUTTON", L"Ниже", WS_TABSTOP | BS_PUSHBUTTON,
+            kDebugDown, 461, 9, 82, 28);
+
+        AddDebugControl(L"STATIC", L"Размер пони (%):", SS_LEFT,
+            0, 12, 48, 150, 26);
+        debugScaleEdit_ = AddDebugControl(L"EDIT", L"100",
+            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+            kDebugEditScale, 165, 45, 88, 27);
+        AddDebugControl(L"BUTTON", L"Применить размер", WS_TABSTOP | BS_PUSHBUTTON,
+            kDebugApplyScale, 260, 45, 105, 28);
+        AddDebugControl(L"BUTTON", L"−5%", WS_TABSTOP | BS_PUSHBUTTON,
+            kDebugScaleDown, 372, 45, 82, 28);
+        AddDebugControl(L"BUTTON", L"+5%", WS_TABSTOP | BS_PUSHBUTTON,
+            kDebugScaleUp, 461, 45, 82, 28);
+        AddDebugControl(L"BUTTON", L"Сброс", WS_TABSTOP | BS_PUSHBUTTON,
+            kDebugReset, 550, 45, 82, 28);
+        AddDebugControl(L"BUTTON", L"Закрыть", WS_TABSTOP | BS_PUSHBUTTON,
+            kDebugClose, 639, 45, 82, 28);
+        debugControlsCreated_ = true;
+        UpdateDebugFields();
+    }
+
+    void LayoutDebugControls() {
+        if (!debug_ || !hwnd_) return;
+        // The panel is intentionally compact and stays at the upper-left,
+        // leaving the animated scene visible on wide and narrow monitors.
+        const int row1Y = 9;
+        const int row2Y = 45;
+        const int h = 28;
+        const struct { int id, x, y, w; } positions[] = {
+            { 0, 12, row1Y, 150 }, { kDebugEditY, 165, row1Y, 88 },
+            { kDebugApplyY, 260, row1Y, 105 }, { kDebugUp, 372, row1Y, 82 },
+            { kDebugDown, 461, row1Y, 82 },
+            { 0, 12, row2Y, 150 }, { kDebugEditScale, 165, row2Y, 88 },
+            { kDebugApplyScale, 260, row2Y, 105 }, { kDebugScaleDown, 372, row2Y, 82 },
+            { kDebugScaleUp, 461, row2Y, 82 }, { kDebugReset, 550, row2Y, 82 },
+            { kDebugClose, 639, row2Y, 82 }
+        };
+        (void)positions;
+        for (const int id : {kDebugEditY, kDebugApplyY, kDebugUp, kDebugDown,
+                             kDebugEditScale, kDebugApplyScale, kDebugScaleDown,
+                             kDebugScaleUp, kDebugReset, kDebugClose}) {
+            if (HWND control = GetDlgItem(hwnd_, id)) {
+                RECT r{};
+                GetWindowRect(control, &r);
+                MapWindowPoints(HWND_DESKTOP, hwnd_, reinterpret_cast<POINT*>(&r), 2);
+                SetWindowPos(control, nullptr, r.left, r.top, r.right - r.left,
+                    r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        (void)h;
+    }
+
+    void UpdateDebugFields() {
+        if (!debug_ || !debugYEdit_ || !debugScaleEdit_) return;
+        const int y = static_cast<int>(std::lround(previewRenderer_.DebugBaselineY()));
+        const int scale = static_cast<int>(std::lround(previewRenderer_.GetDebugPonyScale() * 100.0f));
+        wchar_t yText[32]{};
+        wchar_t scaleText[32]{};
+        swprintf_s(yText, L"%d", y);
+        swprintf_s(scaleText, L"%d", scale);
+        SetWindowTextW(debugYEdit_, yText);
+        SetWindowTextW(debugScaleEdit_, scaleText);
+    }
+
+    void ApplyDebugCommand(int id) {
+        switch (id) {
+        case kDebugApplyY: {
+            wchar_t text[64]{};
+            GetWindowTextW(debugYEdit_, text, 64);
+            const float value = std::wcstof(text, nullptr);
+            previewRenderer_.SetDebugBaselineFromScreenY(value);
+            break;
+        }
+        case kDebugUp:
+            previewRenderer_.NudgeDebugBaseline(-1.0f);
+            break;
+        case kDebugDown:
+            previewRenderer_.NudgeDebugBaseline(1.0f);
+            break;
+        case kDebugApplyScale: {
+            wchar_t text[64]{};
+            GetWindowTextW(debugScaleEdit_, text, 64);
+            const float value = std::wcstof(text, nullptr);
+            if (value > 0.0f) previewRenderer_.SetDebugPonyScale(value / 100.0f);
+            break;
+        }
+        case kDebugScaleDown:
+            previewRenderer_.AdjustDebugPonyScale(-0.05f);
+            break;
+        case kDebugScaleUp:
+            previewRenderer_.AdjustDebugPonyScale(0.05f);
+            break;
+        case kDebugReset:
+            previewRenderer_.ResetDebugAdjustments();
+            break;
+        case kDebugClose:
+            DestroyWindow(hwnd_);
+            return;
+        default:
+            return;
+        }
+        UpdateDebugFields();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+
     Surface* FindSurface(HWND hwnd) {
         for (auto& surface : surfaces_) {
             if (surface && surface->hwnd == hwnd) return surface.get();
@@ -990,6 +1114,7 @@ private:
             comInitialized_ = SUCCEEDED(comHr);
             if (preview_) {
                 previewRenderer_.Initialize(hwnd_, AssetDirectoryPath(), PanoramaAssetPath());
+                if (debug_) CreateDebugControls();
                 SetTimer(hwnd_, kTimer, 33, nullptr);
             } else {
                 SetTimer(hwnd_, kManagerTimer, 250, nullptr);
@@ -1017,8 +1142,20 @@ private:
         case WM_ERASEBKGND:
             return 1;
         case WM_SIZE:
-            if (preview_) previewRenderer_.Resize(LOWORD(lp), HIWORD(lp));
+            if (preview_) {
+                previewRenderer_.Resize(LOWORD(lp), HIWORD(lp));
+                LayoutDebugControls();
+            }
             return 0;
+        case WM_COMMAND:
+            if (debug_) {
+                const int id = LOWORD(wp);
+                if (id >= kDebugApplyY && id <= kDebugClose) {
+                    ApplyDebugCommand(id);
+                    return 0;
+                }
+            }
+            break;
         case WM_LBUTTONDOWN:
             if (debug_) {
                 const float y = static_cast<float>(GET_Y_LPARAM(lp));
@@ -1027,6 +1164,7 @@ private:
                     SetFocus(hwnd_);
                     SetCapture(hwnd_);
                     previewRenderer_.SetDebugBaselineFromScreenY(y);
+                    UpdateDebugFields();
                     InvalidateRect(hwnd_, nullptr, FALSE);
                 }
                 return 0;
@@ -1036,6 +1174,7 @@ private:
             if (debug_ && draggingDebugLine_) {
                 previewRenderer_.SetDebugBaselineFromScreenY(
                     static_cast<float>(GET_Y_LPARAM(lp)));
+                UpdateDebugFields();
                 InvalidateRect(hwnd_, nullptr, FALSE);
                 return 0;
             }
@@ -1044,6 +1183,7 @@ private:
             if (debug_ && draggingDebugLine_) {
                 draggingDebugLine_ = false;
                 ReleaseCapture();
+                UpdateDebugFields();
                 InvalidateRect(hwnd_, nullptr, FALSE);
                 return 0;
             }
@@ -1051,36 +1191,6 @@ private:
         case WM_CAPTURECHANGED:
             draggingDebugLine_ = false;
             return 0;
-        case WM_MOUSEWHEEL:
-            if (debug_) {
-                const short delta = GET_WHEEL_DELTA_WPARAM(wp);
-                previewRenderer_.AdjustDebugPonyScale(delta > 0 ? 0.05f : -0.05f);
-                InvalidateRect(hwnd_, nullptr, FALSE);
-                return 0;
-            }
-            break;
-        case WM_KEYDOWN:
-            if (debug_) {
-                const bool fineStep = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-                const float lineStep = fineStep ? 5.0f : 1.0f;
-                if (wp == VK_UP || wp == VK_DOWN) {
-                    previewRenderer_.NudgeDebugBaseline(wp == VK_UP ? -lineStep : lineStep);
-                } else if (wp == VK_ADD || wp == VK_OEM_PLUS) {
-                    previewRenderer_.AdjustDebugPonyScale(0.05f);
-                } else if (wp == VK_SUBTRACT || wp == VK_OEM_MINUS) {
-                    previewRenderer_.AdjustDebugPonyScale(-0.05f);
-                } else if (wp == 'R') {
-                    previewRenderer_.ResetDebugAdjustments();
-                } else if (wp == VK_ESCAPE) {
-                    DestroyWindow(hwnd_);
-                    return 0;
-                } else {
-                    break;
-                }
-                InvalidateRect(hwnd_, nullptr, FALSE);
-                return 0;
-            }
-            break;
         case WM_DISPLAYCHANGE:
             if (!preview_) AttachToDesktop();
             return 0;
@@ -1375,6 +1485,9 @@ private:
     bool preview_ = false;
     bool debug_ = false;
     bool draggingDebugLine_ = false;
+    bool debugControlsCreated_ = false;
+    HWND debugYEdit_ = nullptr;
+    HWND debugScaleEdit_ = nullptr;
     bool userPaused_ = false;
     bool systemPaused_ = false;
     bool paused_ = false;
