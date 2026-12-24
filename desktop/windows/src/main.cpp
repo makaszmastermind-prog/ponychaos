@@ -555,8 +555,8 @@ private:
     }
 
     void DrawSky(D2D1_SIZE_F s, float) {
-        // The user-supplied panorama already contains the purple-blue sky.
-        // This gradient fills the empty area above it and meets its top edge.
+        // Fallback only: the enlarged panorama covers the full screen, while
+        // this sampled-tone gradient prevents a hard edge if assets are absent.
         background_->SetTransform(D2D1::Matrix3x2F::Scale(1.0f, s.height));
         target_->FillRectangle(D2D1::RectF(0.0f, 0.0f, s.width, s.height),
                                background_.Get());
@@ -568,7 +568,9 @@ private:
         const float nativeAspectHeight = s.width *
             static_cast<float>(panoramaHeight_) /
             static_cast<float>(panoramaWidth_);
-        return std::min(s.height * 0.68f, nativeAspectHeight);
+        // The requested scene scale is 3x the previous panorama size.
+        // It is bottom-anchored and intentionally cropped by the viewport.
+        return 3.0f * std::min(s.height * 0.68f, nativeAspectHeight);
     }
 
     float SnowLineY(D2D1_SIZE_F s) const {
@@ -601,21 +603,18 @@ private:
         const int firstTile = static_cast<int>(std::floor(-offset / tileWidth)) - 1;
         const int lastTile = static_cast<int>(std::ceil((s.width - offset) / tileWidth)) + 1;
         for (int tileIndex = firstTile; tileIndex <= lastTile; ++tileIndex) {
-            const float tileLeft = tileIndex * tileWidth + offset;
+            // Round shared tile boundaries identically: this prevents a
+            // fractional-coordinate hairline from exposing the sky beneath.
+            const float tileLeft = std::round(tileIndex * tileWidth + offset);
+            const float tileRight = std::round((tileIndex + 1) * tileWidth + offset);
             const D2D1_RECT_F destination = D2D1::RectF(
-                tileLeft, top, tileLeft + tileWidth, s.height);
+                tileLeft, top, tileRight, s.height);
 
-            if ((tileIndex % 2) != 0) {
-                target_->SetTransform(D2D1::Matrix3x2F::Scale(
-                    -1.0f, 1.0f,
-                    D2D1::Point2F(tileLeft + tileWidth * 0.5f, 0.0f)));
-                target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
-                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
-                target_->SetTransform(D2D1::Matrix3x2F::Identity());
-            } else {
-                target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
-                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
-            }
+            // The supplied panorama is already horizontally seamless.
+            // Repeat it in its original orientation; do not mirror the trees
+            // or lamps at alternate joins. Nearest-neighbor keeps pixel edges sharp.
+            target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
+                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
         }
     }
 
