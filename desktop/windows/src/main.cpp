@@ -20,6 +20,7 @@
 #include <array>
 #include <cmath>
 #include <cwchar>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <iomanip>
@@ -60,6 +61,36 @@ constexpr int kDebugScaleDown5 = 2109;
 constexpr int kDebugScaleUp5 = 2110;
 constexpr int kDebugReset = 2111;
 constexpr int kDebugClose = 2112;
+constexpr int kDebugCopy = 2113;
+
+bool CopyUnicodeText(HWND owner, const std::wstring& value) {
+    if (!OpenClipboard(owner)) return false;
+    if (!EmptyClipboard()) {
+        CloseClipboard();
+        return false;
+    }
+    const SIZE_T bytes = (value.size() + 1) * sizeof(wchar_t);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!memory) {
+        CloseClipboard();
+        return false;
+    }
+    void* destination = GlobalLock(memory);
+    if (!destination) {
+        GlobalFree(memory);
+        CloseClipboard();
+        return false;
+    }
+    std::memcpy(destination, value.c_str(), bytes);
+    GlobalUnlock(memory);
+    if (!SetClipboardData(CF_UNICODETEXT, memory)) {
+        GlobalFree(memory);
+        CloseClipboard();
+        return false;
+    }
+    CloseClipboard();
+    return true;
+}
 
 D2D1_COLOR_F C(BYTE r, BYTE g, BYTE b, BYTE a = 255) {
     return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
@@ -395,6 +426,36 @@ public:
 
     float GetDebugPonyScale() const { return debugPonyScale_; }
 
+    std::wstring GetDebugReport() const {
+        std::wostringstream out;
+        out << L"--- Pony Chaos Desktop 0.1.10 Debug ---\n";
+        if (!target_) {
+            out << L"Renderer: not initialized\n";
+            return out.str();
+        }
+        const D2D1_SIZE_F size = target_->GetSize();
+        FLOAT dpiX = 96.0f, dpiY = 96.0f;
+        target_->GetDpi(&dpiX, &dpiY);
+        const float artHeightDip = PanoramaHeight(size);
+        const float artWidthDip = panoramaHeight_ > 0
+            ? artHeightDip * static_cast<float>(panoramaWidth_) /
+                static_cast<float>(panoramaHeight_) : 0.0f;
+        const float artWidthPx = artWidthDip * dpiX / 96.0f;
+        const float artHeightPx = artHeightDip * dpiY / 96.0f;
+        out << std::fixed << std::setprecision(2);
+        out << L"Panorama source: " << panoramaWidth_ << L"x" << panoramaHeight_ << L" px\n";
+        out << L"Panorama display: " << artWidthPx << L"x" << artHeightPx << L" physical px\n";
+        out << L"Scale: 1 image pixel = 1 physical screen pixel\n";
+        out << L"Render target: " << size.width << L"x" << size.height << L" DIP\n";
+        out << L"DPI: " << dpiX << L"x" << dpiY << L"\n";
+        out << L"Baseline Y: " << DebugBaselineScreenY() << L" physical px from client top\n";
+        out << L"Baseline offset: " << debugLineOffsetTexturePixels_ << L" source texture px\n";
+        out << L"Baseline percent: " << (size.height > 0.0f
+            ? DebugBaselineY(size) * 100.0f / size.height : 0.0f) << L"% of client height\n";
+        out << L"Pony scale: " << (debugPonyScale_ * 100.0f) << L"%\n";
+        return out.str();
+    }
+
     void ResetDebugAdjustments() {
         debugLineOffsetTexturePixels_ = 0.0f;
         debugPonyScale_ = 1.0f;
@@ -638,14 +699,14 @@ private:
         background_->SetTransform(D2D1::Matrix3x2F::Identity());
     }
 
-    float PanoramaHeight(D2D1_SIZE_F s) const {
+    float PanoramaHeight(D2D1_SIZE_F) const {
         if (panoramaWidth_ == 0 || panoramaHeight_ == 0) return 0.0f;
-        const float nativeAspectHeight = s.width *
-            static_cast<float>(panoramaHeight_) /
-            static_cast<float>(panoramaWidth_);
-        // The requested scene scale is 3x the previous panorama size.
-        // It is bottom-anchored and intentionally cropped by the viewport.
-        return 3.0f * std::min(s.height * 0.68f, nativeAspectHeight);
+        // Fixed physical-pixel scale: one source-image pixel always occupies
+        // exactly one physical display pixel, regardless of preview window size.
+        FLOAT dpiX = 96.0f, dpiY = 96.0f;
+        if (target_) target_->GetDpi(&dpiX, &dpiY);
+        return static_cast<float>(panoramaHeight_) * 96.0f /
+            std::max(1.0f, dpiY);
     }
 
     float SnowLineY(D2D1_SIZE_F s) const {
@@ -816,14 +877,12 @@ private:
         if (s.width <= 0.0f || s.height <= 0.0f) return;
         const float y = std::clamp(DebugBaselineY(s), 0.0f, s.height);
 
-        // A highly visible, independent calibration band. It is not tied to
-        // DirectWrite: a missing font can never hide the line.
-        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 9.0f), s.width,
-                         std::min(s.height, y + 9.0f)), C(255, 18, 30, 255));
-        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 4.0f), s.width,
-                         std::min(s.height, y + 4.0f)), C(255, 255, 230, 0));
-        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 1.0f), s.width,
-                         std::min(s.height, y + 1.0f)), C(255, 255, 255, 255));
+        // Thin high-contrast guide: 1.5 DIP total, so it marks the baseline
+        // without hiding the snow edge or pony feet.
+        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 0.75f), s.width,
+                         std::min(s.height, y + 0.75f)), C(255, 225, 35, 55));
+        Fill(D2D1::RectF(0.0f, std::max(0.0f, y - 0.25f), s.width,
+                         std::min(s.height, y + 0.25f)), C(255, 255, 255, 255));
     }
 
     void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int screenNumber,
@@ -991,12 +1050,15 @@ private:
             kDebugReset, 593, 45, 72, 28);
         AddDebugControl(L"BUTTON", L"Закрыть", BS_PUSHBUTTON,
             kDebugClose, 670, 45, 82, 28);
+        debugCopyButton_ = AddDebugControl(L"BUTTON", L"Копировать отчёт",
+            BS_PUSHBUTTON, kDebugCopy, 760, 45, 145, 28);
         debugControlsCreated_ = true;
         UpdateDebugFields();
     }
 
     void UpdateDebugFields() {
         if (!debug_ || !debugYEdit_ || !debugScaleEdit_) return;
+        if (debugCopyButton_) SetWindowTextW(debugCopyButton_, L"Копировать отчёт");
         const int y = static_cast<int>(std::lround(previewRenderer_.DebugBaselineScreenY()));
         const int scale = static_cast<int>(std::lround(previewRenderer_.GetDebugPonyScale() * 100.0f));
         wchar_t yText[32]{};
@@ -1005,6 +1067,36 @@ private:
         swprintf_s(scaleText, _countof(scaleText), L"%d", scale);
         SetWindowTextW(debugYEdit_, yText);
         SetWindowTextW(debugScaleEdit_, scaleText);
+    }
+
+    std::wstring BuildDebugReport() const {
+        std::wostringstream out;
+        out << previewRenderer_.GetDebugReport();
+        RECT client{};
+        if (hwnd_ && GetClientRect(hwnd_, &client)) {
+            out << L"Window client: " << (client.right - client.left)
+                << L"x" << (client.bottom - client.top) << L" Win32 px\n";
+        }
+        if (hwnd_) {
+            const UINT dpi = GetDpiForWindow(hwnd_);
+            out << L"Window DPI: " << dpi << L"\n";
+            const HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+            MONITORINFOEXW info{};
+            info.cbSize = sizeof(info);
+            if (monitor && GetMonitorInfoW(monitor, &info)) {
+                out << L"Monitor: " << info.szDevice << L"\n";
+                out << L"Monitor rect: "
+                    << info.rcMonitor.left << L"," << info.rcMonitor.top << L" - "
+                    << info.rcMonitor.right << L"," << info.rcMonitor.bottom << L"\n";
+                out << L"Monitor size: "
+                    << (info.rcMonitor.right - info.rcMonitor.left) << L"x"
+                    << (info.rcMonitor.bottom - info.rcMonitor.top) << L" physical px\n";
+                out << L"Work area: "
+                    << info.rcWork.left << L"," << info.rcWork.top << L" - "
+                    << info.rcWork.right << L"," << info.rcWork.bottom << L"\n";
+            }
+        }
+        return out.str();
     }
 
     void ApplyDebugCommand(int id) {
@@ -1039,6 +1131,14 @@ private:
         case kDebugClose:
             DestroyWindow(hwnd_);
             return;
+        case kDebugCopy: {
+            const bool copied = CopyUnicodeText(hwnd_, BuildDebugReport());
+            if (debugCopyButton_) {
+                SetWindowTextW(debugCopyButton_,
+                    copied ? L"Отчёт скопирован" : L"Не удалось скопировать");
+            }
+            return;
+        }
         default:
             return;
         }
@@ -1133,7 +1233,7 @@ private:
         case WM_COMMAND:
             if (debug_) {
                 const int id = LOWORD(wp);
-                if (id >= kDebugUp && id <= kDebugClose) {
+                if ((id >= kDebugUp && id <= kDebugClose) || id == kDebugCopy) {
                     ApplyDebugCommand(id);
                     return 0;
                 }
@@ -1471,6 +1571,7 @@ private:
     bool debugControlsCreated_ = false;
     HWND debugYEdit_ = nullptr;
     HWND debugScaleEdit_ = nullptr;
+    HWND debugCopyButton_ = nullptr;
     bool userPaused_ = false;
     bool systemPaused_ = false;
     bool paused_ = false;
