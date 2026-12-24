@@ -1669,7 +1669,6 @@ private:
         Surface* surface = FindSurface(hwnd);
         switch (msg) {
         case kFrameMessage:
-            if (surface) surface->frameMessagePending.store(false, std::memory_order_release);
             if (surface && !paused_) InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_TIMER:
@@ -1691,6 +1690,7 @@ private:
                     surface->fps, surface->fpsMeter.measuredFps);
             }
             EndPaint(hwnd, &ps);
+            if (surface) surface->frameMessagePending.store(false, std::memory_order_release);
             return 0;
         }
         case WM_ERASEBKGND:
