@@ -288,7 +288,7 @@ private:
         if (SUCCEEDED(hr)) {
             hr = target_->CreateLinearGradientBrush(
                 D2D1::LinearGradientBrushProperties(D2D1::Point2F(0,0),
-                    D2D1::Point2F(0,target_->GetSize().height)),
+                    D2D1::Point2F(0,1.0f)),
                 collection.Get(), background_.GetAddressOf());
         }
         if (FAILED(hr)) { ReleaseTarget(); return hr; }
@@ -359,7 +359,10 @@ private:
     }
 
     void DrawSky(D2D1_SIZE_F s, float t) {
+        // Scale the normalized gradient independently for each display viewport.
+        background_->SetTransform(D2D1::Matrix3x2F::Scale(1.0f, s.height));
         target_->FillRectangle(D2D1::RectF(0,0,s.width,s.height), background_.Get());
+        background_->SetTransform(D2D1::Matrix3x2F::Identity());
 
         const float mx = s.width * 0.78f;
         const float my = s.height * 0.20f;
