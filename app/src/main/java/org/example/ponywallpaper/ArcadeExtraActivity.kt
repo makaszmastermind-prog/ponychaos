@@ -331,6 +331,7 @@ private class FlappyPegasusView(context: Context) : ArcadeView(context) {
     }
 }
 
+/** Tower Stack uses compact pixel-inspired buildings and a layered retro skyline. */
 private class TowerStackView(context: Context) : ArcadeView(context) {
     private data class FallingBlock(
         var centerX: Float,
