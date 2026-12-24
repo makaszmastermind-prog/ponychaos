@@ -558,6 +558,15 @@ public:
             }
         }
 
+        fpsVisible_ = ReadShowFpsSetting();
+        const COLORREF fpsColor = ReadFpsColorSetting();
+        fpsColor_ = C(GetRValue(fpsColor), GetGValue(fpsColor), GetBValue(fpsColor));
+        debugBackgroundScale_ = ReadSceneFloatSetting(L"BackgroundScale", 1.0f, 0.5f, 3.0f);
+        debugPonyScale_ = ReadSceneFloatSetting(L"PonyScale", 1.0f, 0.35f, 3.0f);
+        debugLineOffsetTexturePixels_ = ReadSceneFloatSetting(L"GroundOffset", 0.0f,
+            -static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)),
+            static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)));
+
         LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
         LoadPanorama(panoramaPath);
         const auto ponyDirectory = assetDirectory / L"ponies";
@@ -1203,16 +1212,35 @@ private:
             target_->DrawText(L"PONY CHAOS",10,titleFormat_.Get(),title,brush_.Get());
         }
         if (captionFormat_) {
-            const std::wstring caption = paused
-                ? L"АНИМАЦИЯ ПРИОСТАНОВЛЕНА"
-                : L"ЭКРАН " + std::to_wstring(screenNumber) + L"/" +
-                  std::to_wstring(screenCount) + L"  •  FPS " +
-                  (measuredFps > 0 ? std::to_wstring(measuredFps) : L"—") +
-                  L"/" + std::to_wstring(targetFps);
-            const auto footer=D2D1::RectF(0,s.height*.91f,s.width,s.height*.91f+28);
-            brush_->SetColor(C(206,221,245,180));
-            target_->DrawText(caption.c_str(),static_cast<UINT32>(caption.size()),
-                              captionFormat_.Get(),footer,brush_.Get());
+            const std::wstring screenLabel = L"ЭКРАН " +
+                std::to_wstring(screenNumber) + L"/" + std::to_wstring(screenCount);
+            const auto footer = D2D1::RectF(0, s.height * .91f,
+                s.width, s.height * .91f + 32.0f);
+            if (paused) {
+                const std::wstring caption = L"АНИМАЦИЯ ПРИОСТАНОВЛЕНА";
+                brush_->SetColor(C(206, 221, 245, 180));
+                target_->DrawText(caption.c_str(), static_cast<UINT32>(caption.size()),
+                    captionFormat_.Get(), footer, brush_.Get());
+            } else if (fpsVisible_) {
+                const std::wstring caption = screenLabel + L"  •  FPS " +
+                    (measuredFps > 0 ? std::to_wstring(measuredFps) : L"—") +
+                    L"/" + std::to_wstring(targetFps);
+                const float pillWidth = std::min(300.0f, s.width - 24.0f);
+                const auto pill = D2D1::RoundedRect(
+                    D2D1::RectF((s.width - pillWidth) * 0.5f,
+                        s.height * .91f - 3.0f,
+                        (s.width + pillWidth) * 0.5f,
+                        s.height * .91f + 30.0f), 8.0f, 8.0f);
+                brush_->SetColor(C(7, 15, 35, 205));
+                target_->FillRoundedRectangle(pill, brush_.Get());
+                brush_->SetColor(fpsColor_);
+                target_->DrawText(caption.c_str(), static_cast<UINT32>(caption.size()),
+                    captionFormat_.Get(), footer, brush_.Get());
+            } else {
+                brush_->SetColor(C(206, 221, 245, 150));
+                target_->DrawText(screenLabel.c_str(), static_cast<UINT32>(screenLabel.size()),
+                    captionFormat_.Get(), footer, brush_.Get());
+            }
         }
     }
 
@@ -1233,6 +1261,8 @@ private:
     float debugLineOffsetTexturePixels_ = 0.0f;
     float debugPonyScale_ = 1.0f;
     float debugBackgroundScale_ = 1.0f;
+    bool fpsVisible_ = true;
+    D2D1_COLOR_F fpsColor_ = C(255, 224, 72);
     D2D1_COLOR_F panoramaTopColor_ = C(10, 23, 101);
 };
 
