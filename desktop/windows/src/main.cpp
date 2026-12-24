@@ -5,6 +5,7 @@
 
 #include <windows.h>
 #include "monitor_layout.h"
+#include "scene_motion.h"
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <d2d1.h>
@@ -56,8 +57,12 @@ std::wstring ExePath() {
     return path;
 }
 
-std::wstring PonyAssetPath() {
-    return (std::filesystem::path(ExePath()).parent_path() / L"assets" / L"pony31.gif").wstring();
+std::filesystem::path AssetDirectoryPath() {
+    return std::filesystem::path(ExePath()).parent_path() / L"assets";
+}
+
+std::filesystem::path PanoramaAssetPath() {
+    return AssetDirectoryPath() / L"panorama.png";
 }
 
 HWND FindWallpaperHost() {
@@ -117,9 +122,19 @@ class Renderer {
         UINT delayMs = 100;
     };
 
+    struct SpriteAnimation {
+        std::wstring name;
+        UINT width = 0;
+        UINT height = 0;
+        UINT durationMs = 0;
+        std::vector<Frame> frames;
+    };
+
 public:
-    HRESULT Initialize(HWND hwnd, const std::wstring& gifPath) {
-        HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.GetAddressOf());
+    HRESULT Initialize(HWND hwnd, const std::filesystem::path& assetDirectory,
+                       const std::filesystem::path& panoramaPath) {
+        HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                                       factory_.GetAddressOf());
         if (FAILED(hr)) return hr;
 
         hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
@@ -145,7 +160,8 @@ public:
             }
         }
 
-        LoadGif(gifPath);
+        LoadPanorama(panoramaPath);
+        LoadPonies(assetDirectory);
         return CreateTarget(hwnd);
     }
 
@@ -154,7 +170,8 @@ public:
     }
 
     void Resize(UINT width, UINT height) {
-        if (target_ && width && height && FAILED(target_->Resize(D2D1::SizeU(width, height)))) {
+        if (target_ && width && height &&
+            FAILED(target_->Resize(D2D1::SizeU(width, height)))) {
             ReleaseTarget();
         }
     }
@@ -166,14 +183,12 @@ public:
         target_->BeginDraw();
         target_->SetTransform(D2D1::Matrix3x2F::Identity());
 
-        // Every monitor owns a separate HWND and render target. The scene uses
-        // this target's local dimensions only; it is never laid out over a
-        // combined virtual-desktop canvas.
         const D2D1_SIZE_F sceneSize = target_->GetSize();
         DrawSky(sceneSize, seconds);
         DrawClouds(sceneSize, seconds);
-        DrawCity(sceneSize);
-        DrawPony(sceneSize, seconds);
+        DrawPanorama(sceneSize, seconds);
+        DrawSnow(sceneSize, seconds);
+        DrawPonies(sceneSize, seconds, screenNumber);
         DrawFooter(sceneSize, paused, screenNumber, screenCount, fps);
 
         if (target_->EndDraw() == D2DERR_RECREATE_TARGET) ReleaseTarget();
@@ -213,35 +228,98 @@ private:
         }
         if (FAILED(hr)) { ReleaseTarget(); return hr; }
 
-        for (auto& frame : frames_) {
-            if (frame.source) {
-                target_->CreateBitmapFromWicBitmap(frame.source.Get(), nullptr,
-                                                    frame.bitmap.GetAddressOf());
+        if (panoramaSource_) {
+            target_->CreateBitmapFromWicBitmap(panoramaSource_.Get(), nullptr,
+                                                panoramaBitmap_.GetAddressOf());
+        }
+        for (auto& sprite : sprites_) {
+            for (auto& frame : sprite.frames) {
+                if (frame.source) {
+                    target_->CreateBitmapFromWicBitmap(frame.source.Get(), nullptr,
+                                                        frame.bitmap.GetAddressOf());
+                }
             }
         }
         return S_OK;
     }
 
     void ReleaseTarget() {
-        for (auto& frame : frames_) frame.bitmap.Reset();
+        for (auto& sprite : sprites_) {
+            for (auto& frame : sprite.frames) frame.bitmap.Reset();
+        }
+        panoramaBitmap_.Reset();
         background_.Reset();
         brush_.Reset();
         target_.Reset();
     }
 
-    void LoadGif(const std::wstring& path) {
-        frames_.clear();
+    void LoadPanorama(const std::filesystem::path& path) {
+        panoramaSource_.Reset();
+        panoramaWidth_ = 0;
+        panoramaHeight_ = 0;
         if (!wic_ || path.empty() || !std::filesystem::exists(path)) return;
 
         ComPtr<IWICBitmapDecoder> decoder;
         if (FAILED(wic_->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
                 WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return;
 
+        ComPtr<IWICBitmapFrameDecode> frame;
+        if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return;
+        ComPtr<IWICFormatConverter> converter;
+        if (FAILED(wic_->CreateFormatConverter(converter.GetAddressOf()))) return;
+        if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return;
+
+        if (FAILED(converter->GetSize(&panoramaWidth_, &panoramaHeight_))) return;
+        wic_->CreateBitmapFromSource(converter.Get(), WICBitmapCacheOnLoad,
+                                     panoramaSource_.GetAddressOf());
+    }
+
+    void LoadPonies(const std::filesystem::path& directory) {
+        sprites_.clear();
+        if (!wic_ || !std::filesystem::exists(directory)) return;
+
+        std::vector<std::filesystem::path> files;
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it(directory, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            if (it->path().extension() == L".gif" || it->path().extension() == L".GIF") {
+                files.push_back(it->path());
+            }
+        }
+        std::sort(files.begin(), files.end());
+
+        // Limit loaded sprite sheets to keep per-monitor memory bounded.
+        for (const auto& file : files) {
+            if (sprites_.size() >= 12) break;
+            SpriteAnimation sprite;
+            if (LoadGif(file, sprite)) sprites_.push_back(std::move(sprite));
+        }
+    }
+
+    bool LoadGif(const std::filesystem::path& path, SpriteAnimation& sprite) {
+        ComPtr<IWICBitmapDecoder> decoder;
+        if (FAILED(wic_->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return false;
+
         UINT count = 0;
-        if (FAILED(decoder->GetFrameCount(&count))) return;
+        if (FAILED(decoder->GetFrameCount(&count)) || count == 0) return false;
+
+        sprite.name = path.filename().wstring();
+        sprite.frames.clear();
+        sprite.durationMs = 0;
         for (UINT i = 0; i < std::min<UINT>(count, 240); ++i) {
             ComPtr<IWICBitmapFrameDecode> frame;
             if (FAILED(decoder->GetFrame(i, frame.GetAddressOf()))) continue;
+
+            UINT frameWidth = 0;
+            UINT frameHeight = 0;
+            if (FAILED(frame->GetSize(&frameWidth, &frameHeight))) continue;
+            if (sprite.width == 0) {
+                sprite.width = frameWidth;
+                sprite.height = frameHeight;
+            }
 
             ComPtr<IWICFormatConverter> converter;
             if (FAILED(wic_->CreateFormatConverter(converter.GetAddressOf()))) continue;
@@ -264,8 +342,10 @@ private:
                 }
                 PropVariantClear(&value);
             }
-            frames_.push_back(std::move(item));
+            sprite.durationMs += item.delayMs;
+            sprite.frames.push_back(std::move(item));
         }
+        return !sprite.frames.empty() && sprite.width > 0 && sprite.height > 0;
     }
 
     void Fill(const D2D1_RECT_F& r, D2D1_COLOR_F color) {
@@ -323,7 +403,7 @@ private:
         }
     }
 
-    void DrawCity(D2D1_SIZE_F s) {
+    void DrawCityFallback(D2D1_SIZE_F s) {
         const float base=s.height*0.94f;
         constexpr std::array<float,13> distantHeights{{.18f,.23f,.16f,.26f,.20f,.30f,.17f,.25f,.19f,.28f,.17f,.22f,.18f}};
         const float fw=s.width/static_cast<float>(distantHeights.size());
@@ -360,43 +440,157 @@ private:
         Ellipse(s.width*.78f,base+26,s.width*.38f,s.height*.08f,C(23,39,73));
     }
 
-    void DrawPony(D2D1_SIZE_F s, float t) {
-        const float w=std::clamp(s.width*.17f,100.0f,210.0f);
-        const float h=w*.86f;
-        const float x=s.width*.5f+std::sin(t*.22f)*s.width*.09f;
-        const float y=s.height*.78f+std::sin(t*2.2f)*5.0f;
-        const D2D1_RECT_F dest=D2D1::RectF(x-w*.5f,y-h*.5f,x+w*.5f,y+h*.5f);
+    void DrawPanorama(D2D1_SIZE_F s, float seconds) {
+        if (!panoramaBitmap_ || panoramaWidth_ == 0 || panoramaHeight_ <= 270) {
+            DrawCityFallback(s);
+            return;
+        }
 
-        if (!frames_.empty()) {
-            UINT total=0;
-            for (const auto& frame:frames_) total+=frame.delayMs;
-            if (total>0) {
-                const UINT position=static_cast<UINT>(std::fmod(t*1000.0,static_cast<double>(total)));
-                UINT cursor=0;
-                for (const auto& frame:frames_) {
-                    cursor+=frame.delayMs;
-                    if (position<cursor && frame.bitmap) {
-                        target_->DrawBitmap(frame.bitmap.Get(),&dest,1.0f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                        return;
-                    }
+        const float groundY = s.height * 0.74f;
+        const float targetArtHeight = std::clamp(s.height * 0.285f, 180.0f, 280.0f);
+        const float sourceArtHeight = static_cast<float>(panoramaHeight_ - 270U);
+        const float tileWidth = static_cast<float>(panoramaWidth_) *
+            (targetArtHeight / sourceArtHeight);
+        if (tileWidth <= 0.0f) return;
+
+        const float loopWidth = tileWidth * 2.0f;
+        const float offset = PonyPositiveLoopOffset(seconds, 64.0f, loopWidth);
+        const float top = groundY - targetArtHeight;
+        const D2D1_RECT_F source = D2D1::RectF(
+            0.0f, 270.0f, static_cast<float>(panoramaWidth_),
+            static_cast<float>(panoramaHeight_));
+
+        const int firstTile = static_cast<int>(std::floor(-offset / tileWidth)) - 1;
+        const int lastTile = static_cast<int>(std::ceil((s.width - offset) / tileWidth)) + 1;
+        for (int tileIndex = firstTile; tileIndex <= lastTile; ++tileIndex) {
+            const float tileLeft = tileIndex * tileWidth + offset;
+            const D2D1_RECT_F destination = D2D1::RectF(
+                tileLeft, top, tileLeft + tileWidth, groundY);
+
+            if ((tileIndex % 2) != 0) {
+                target_->SetTransform(D2D1::Matrix3x2F::Scale(
+                    -1.0f, 1.0f, tileLeft + tileWidth * 0.5f, 0.0f));
+                target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
+                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
+                target_->SetTransform(D2D1::Matrix3x2F::Identity());
+            } else {
+                target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
+                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
+            }
+        }
+    }
+
+    void DrawSnow(D2D1_SIZE_F s, float seconds) {
+        const float groundY = s.height * 0.74f;
+        if (s.height <= groundY || s.width <= 0.0f) return;
+        Fill(D2D1::RectF(0.0f, groundY, s.width, s.height), C(229,241,248));
+
+        DrawSnowDriftLayer(s, groundY, seconds, 0.105f, 0.050f, 0.92f, 0.13f, 0.35f,
+                           C(243,249,252), C(255,255,255,190), 1.4f);
+        DrawSnowDriftLayer(s, groundY, seconds, 0.405f, 0.090f, 0.70f, 0.29f, 2.15f,
+                           C(229,240,247), C(255,255,255,145), 1.1f);
+        DrawSnowDriftLayer(s, groundY, seconds, 0.735f, 0.105f, 0.52f, 0.47f, 4.05f,
+                           C(211,229,240), C(255,255,255,105), 0.9f);
+    }
+
+    void DrawSnowDriftLayer(D2D1_SIZE_F s, float groundY, float seconds,
+                            float baseFraction, float amplitudeFraction,
+                            float wavelengthFraction, float parallaxFactor, float phase,
+                            D2D1_COLOR_F fillColor, D2D1_COLOR_F highlightColor,
+                            float highlightWidth) {
+        const float remainingHeight = s.height - groundY;
+        const float period = std::max(s.width * wavelengthFraction, 180.0f);
+        const float amplitude = remainingHeight * amplitudeFraction;
+        const float baseOffset = remainingHeight * baseFraction;
+        const float travel = PonySnowTravel(seconds, 64.0f, parallaxFactor);
+        const float twoPi = 6.28318530718f;
+        const float step = std::max(12.0f, s.width / 80.0f);
+
+        std::vector<D2D1_POINT_2F> ridge;
+        for (float x = 0.0f; x < s.width; x += step) {
+            const float wave = twoPi * (x - travel) / period + phase;
+            const float broad = std::sin(wave);
+            const float small = std::sin(wave * 2.17f + phase * 0.61f);
+            const float y = groundY + baseOffset +
+                amplitude * (broad * 0.78f + small * 0.22f);
+            ridge.push_back(D2D1::Point2F(x, y));
+        }
+        const float endWave = twoPi * (s.width - travel) / period + phase;
+        const float endY = groundY + baseOffset + amplitude *
+            (std::sin(endWave) * 0.78f +
+             std::sin(endWave * 2.17f + phase * 0.61f) * 0.22f);
+        ridge.push_back(D2D1::Point2F(s.width, endY));
+        if (ridge.size() < 2) return;
+
+        ComPtr<ID2D1PathGeometry> fillGeometry;
+        ComPtr<ID2D1GeometrySink> fillSink;
+        if (FAILED(factory_->CreatePathGeometry(fillGeometry.GetAddressOf())) ||
+            FAILED(fillGeometry->Open(fillSink.GetAddressOf()))) return;
+        fillSink->BeginFigure(ridge.front(), D2D1_FIGURE_BEGIN_FILLED);
+        for (size_t i = 1; i < ridge.size(); ++i) fillSink->AddLine(ridge[i]);
+        fillSink->AddLine(D2D1::Point2F(s.width, s.height));
+        fillSink->AddLine(D2D1::Point2F(0.0f, s.height));
+        fillSink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        if (FAILED(fillSink->Close())) return;
+        brush_->SetColor(fillColor);
+        target_->FillGeometry(fillGeometry.Get(), brush_.Get());
+
+        ComPtr<ID2D1PathGeometry> lineGeometry;
+        ComPtr<ID2D1GeometrySink> lineSink;
+        if (FAILED(factory_->CreatePathGeometry(lineGeometry.GetAddressOf())) ||
+            FAILED(lineGeometry->Open(lineSink.GetAddressOf()))) return;
+        lineSink->BeginFigure(ridge.front(), D2D1_FIGURE_BEGIN_HOLLOW);
+        for (size_t i = 1; i < ridge.size(); ++i) lineSink->AddLine(ridge[i]);
+        lineSink->EndFigure(D2D1_FIGURE_END_OPEN);
+        if (FAILED(lineSink->Close())) return;
+        brush_->SetColor(highlightColor);
+        target_->DrawGeometry(lineGeometry.Get(), brush_.Get(), highlightWidth);
+    }
+
+    void DrawPonies(D2D1_SIZE_F s, float seconds, unsigned int screenNumber) {
+        if (sprites_.empty()) return;
+        const float groundY = s.height * 0.74f;
+        const float desiredHeight = std::clamp(std::min(s.width, s.height) * 0.0833f,
+                                               76.0f, 90.0f);
+        const float slotWidth = std::clamp(desiredHeight * 1.9f, 148.0f, 180.0f);
+        const float margin = std::clamp(std::min(s.width, s.height) * 0.015f, 6.0f, 14.0f);
+        const float availableWidth = std::max(1.0f, s.width - margin * 2.0f);
+        const unsigned int count = std::clamp(
+            static_cast<unsigned int>(std::floor(availableWidth / slotWidth)), 1U, 24U);
+        const float cellWidth = availableWidth / static_cast<float>(count);
+        const LONG baseline = static_cast<LONG>(std::lround(groundY));
+
+        for (unsigned int i = 0; i < count; ++i) {
+            const size_t spriteIndex = (i * 3U + screenNumber * 2U) % sprites_.size();
+            const auto& sprite = sprites_[spriteIndex];
+            if (sprite.frames.empty() || sprite.durationMs == 0) continue;
+
+            const int scale = PonyIntegerScale(
+                static_cast<int>(sprite.height), static_cast<int>(std::lround(desiredHeight)));
+            const int drawWidth = static_cast<int>(sprite.width) * scale;
+            const int drawHeight = static_cast<int>(sprite.height) * scale;
+            const float centerX = margin + cellWidth * (static_cast<float>(i) + 0.5f);
+            const LONG left = static_cast<LONG>(std::lround(centerX - drawWidth * 0.5f));
+            const D2D1_RECT_F destination = D2D1::RectF(
+                static_cast<float>(left), static_cast<float>(baseline - drawHeight),
+                static_cast<float>(left + drawWidth), static_cast<float>(baseline));
+
+            const UINT phaseOffset = static_cast<UINT>(
+                (i * 137U + screenNumber * 211U) % sprite.durationMs);
+            const UINT time = static_cast<UINT>(
+                std::fmod(std::max(0.0, static_cast<double>(seconds) * 1000.0),
+                          static_cast<double>(sprite.durationMs)));
+            const UINT position = (time + phaseOffset) % sprite.durationMs;
+            UINT cursor = 0;
+            for (const auto& frame : sprite.frames) {
+                cursor += frame.delayMs;
+                if (position < cursor && frame.bitmap) {
+                    target_->DrawBitmap(frame.bitmap.Get(), &destination, 1.0f,
+                        D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                    break;
                 }
             }
         }
-
-        // A lightweight vector fallback is drawn when the GIF asset is unavailable.
-        const float u=w/100.0f;
-        Ellipse(x-3*u,y+6*u,27*u,18*u,C(238,203,151));
-        Ellipse(x+22*u,y-9*u,16*u,16*u,C(238,203,151));
-        Ellipse(x+33*u,y-13*u,10*u,8*u,C(238,203,151));
-        Fill(D2D1::RectF(x+11*u,y+15*u,x+17*u,y+42*u),C(238,203,151));
-        Fill(D2D1::RectF(x-22*u,y+15*u,x-16*u,y+42*u),C(238,203,151));
-        Fill(D2D1::RectF(x-8*u,y+17*u,x-2*u,y+42*u),C(238,203,151));
-        Fill(D2D1::RectF(x+1*u,y+16*u,x+7*u,y+42*u),C(238,203,151));
-        Ellipse(x-24*u,y-4*u,10*u,17*u,C(177,108,168));
-        Ellipse(x+12*u,y-24*u,14*u,7*u,C(177,108,168));
-        Ellipse(x+15*u,y-30*u,5*u,12*u,C(238,203,151));
-        Ellipse(x+25*u,y-29*u,5*u,11*u,C(238,203,151));
-        Ellipse(x+28*u,y-15*u,2*u,2*u,C(30,38,56));
     }
 
     void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int screenNumber,
@@ -424,11 +618,15 @@ private:
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1LinearGradientBrush> background_;
     ComPtr<IWICImagingFactory> wic_;
+    ComPtr<IWICBitmap> panoramaSource_;
+    ComPtr<ID2D1Bitmap> panoramaBitmap_;
+    UINT panoramaWidth_ = 0;
+    UINT panoramaHeight_ = 0;
     ComPtr<IDWriteFactory> write_;
     ComPtr<IDWriteTextFormat> titleFormat_;
     ComPtr<IDWriteTextFormat> captionFormat_;
-    std::vector<Frame> frames_;
-};
+    std::vector<SpriteAnimation> sprites_;
+}
 
 class App {
     struct MonitorDescriptor {
@@ -559,7 +757,7 @@ private:
             const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
             comInitialized_ = SUCCEEDED(comHr);
             if (preview_) {
-                previewRenderer_.Initialize(hwnd_, PonyAssetPath());
+                previewRenderer_.Initialize(hwnd_, AssetDirectoryPath(), PanoramaAssetPath());
                 SetTimer(hwnd_, kTimer, 33, nullptr);
             } else {
                 SetTimer(hwnd_, kManagerTimer, 250, nullptr);
@@ -728,7 +926,7 @@ private:
 
             current->hwnd = child;
             current->renderer = std::make_unique<Renderer>();
-            const HRESULT initHr = current->renderer->Initialize(child, PonyAssetPath());
+            const HRESULT initHr = current->renderer->Initialize(child, AssetDirectoryPath(), PanoramaAssetPath());
             if (FAILED(initHr)) {
                 DestroyWindow(child);
                 surfaces_.pop_back();
