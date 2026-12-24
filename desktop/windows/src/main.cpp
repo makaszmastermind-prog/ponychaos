@@ -601,7 +601,7 @@ public:
 
         LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
         LoadPanorama(panoramaPath);
-        const auto ponyDirectory = assetDirectory / L"ponies";
+        const auto ponyDirectory = PonyLibraryDirectoryPath();
         LogDesktopDiagnostic(L"Bundled pony assets path: " + ponyDirectory.wstring());
         const std::array<std::filesystem::path, 2> ponyDirectories{
             userPonyDirectory, ponyDirectory
