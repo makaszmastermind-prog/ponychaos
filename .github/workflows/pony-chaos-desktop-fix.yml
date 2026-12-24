@@ -1,0 +1,55 @@
+name: Pony Chaos Desktop Windows Build
+
+on:
+  push:
+    branches:
+      - "desktop/windows-live-wallpaper"
+    paths:
+      - "desktop/windows/**"
+      - ".github/workflows/pony-chaos-desktop-fix.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Pony Chaos Desktop (Windows x64)
+    runs-on: windows-2022
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -S desktop/windows -B desktop/windows/build -A x64
+
+      - name: Build Release
+        run: cmake --build desktop/windows/build --config Release
+
+      - name: Package portable app
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "desktop/windows/build" -Filter "PonyChaosDesktop.exe" -File -Recurse | Select-Object -First 1
+          if (-not $exe) {
+            throw "PonyChaosDesktop.exe was not produced by the CMake build."
+          }
+
+          $asset = "app/src/main/assets/ponies/pony31.gif"
+          if (-not (Test-Path $asset)) {
+            throw "Required pony GIF was not found: $asset"
+          }
+
+          $package = "Pony-Chaos-Desktop-v0.1.1-Windows-x64"
+          New-Item -ItemType Directory -Force -Path "$package/assets" | Out-Null
+          Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
+          Copy-Item $asset "$package/assets/pony31.gif"
+          Copy-Item "desktop/windows/README.md" "$package/README.md"
+          Compress-Archive -Path "$package/*" -DestinationPath "$package.zip" -Force
+
+      - name: Upload Windows ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pony-Chaos-Desktop-v0.1.1-Windows-x64
+          path: Pony-Chaos-Desktop-v0.1.1-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
