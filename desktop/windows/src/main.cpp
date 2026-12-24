@@ -49,15 +49,17 @@ constexpr UINT kPauseCommand = 1001;
 constexpr UINT kStartupCommand = 1002;
 constexpr UINT kExitCommand = 1003;
 constexpr int kDebugEditY = 2101;
-constexpr int kDebugApplyY = 2102;
-constexpr int kDebugUp = 2103;
-constexpr int kDebugDown = 2104;
-constexpr int kDebugEditScale = 2105;
-constexpr int kDebugApplyScale = 2106;
-constexpr int kDebugScaleDown = 2107;
-constexpr int kDebugScaleUp = 2108;
-constexpr int kDebugReset = 2109;
-constexpr int kDebugClose = 2110;
+constexpr int kDebugUp = 2102;
+constexpr int kDebugDown = 2103;
+constexpr int kDebugUp10 = 2104;
+constexpr int kDebugDown10 = 2105;
+constexpr int kDebugEditScale = 2106;
+constexpr int kDebugScaleDown1 = 2107;
+constexpr int kDebugScaleUp1 = 2108;
+constexpr int kDebugScaleDown5 = 2109;
+constexpr int kDebugScaleUp5 = 2110;
+constexpr int kDebugReset = 2111;
+constexpr int kDebugClose = 2112;
 
 D2D1_COLOR_F C(BYTE r, BYTE g, BYTE b, BYTE a = 255) {
     return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
@@ -352,8 +354,18 @@ public:
         return target_ ? DebugBaselineY(target_->GetSize()) : 0.0f;
     }
 
-    void SetDebugBaselineFromScreenY(float y) {
+    float DebugBaselineScreenY() const {
+        if (!target_) return 0.0f;
+        FLOAT dpiX = 96.0f, dpiY = 96.0f;
+        target_->GetDpi(&dpiX, &dpiY);
+        return DebugBaselineY(target_->GetSize()) * dpiY / 96.0f;
+    }
+
+    void SetDebugBaselineFromScreenY(float yPixels) {
         if (!target_ || panoramaHeight_ == 0) return;
+        FLOAT dpiX = 96.0f, dpiY = 96.0f;
+        target_->GetDpi(&dpiX, &dpiY);
+        const float y = yPixels * 96.0f / std::max(1.0f, dpiY);
         const D2D1_SIZE_F size = target_->GetSize();
         const float artHeight = PanoramaHeight(size);
         if (artHeight <= 0.0f) return;
@@ -951,37 +963,41 @@ private:
         AddDebugControl(L"STATIC", L"Линия Y (экранные px):", SS_LEFT,
             0, 12, 12, 150, 26);
         debugYEdit_ = AddDebugControl(L"EDIT", L"0",
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+            WS_BORDER | ES_AUTOHSCROLL | ES_READONLY,
             kDebugEditY, 165, 9, 88, 27);
-        AddDebugControl(L"BUTTON", L"Применить Y", WS_TABSTOP | BS_PUSHBUTTON,
-            kDebugApplyY, 260, 9, 105, 28);
-        AddDebugControl(L"BUTTON", L"Выше", WS_TABSTOP | BS_PUSHBUTTON,
-            kDebugUp, 372, 9, 82, 28);
-        AddDebugControl(L"BUTTON", L"Ниже", WS_TABSTOP | BS_PUSHBUTTON,
-            kDebugDown, 461, 9, 82, 28);
+        AddDebugControl(L"BUTTON", L"▲ 1 px", BS_PUSHBUTTON,
+            kDebugUp, 265, 9, 72, 28);
+        AddDebugControl(L"BUTTON", L"▼ 1 px", BS_PUSHBUTTON,
+            kDebugDown, 342, 9, 72, 28);
+        AddDebugControl(L"BUTTON", L"▲ 10 px", BS_PUSHBUTTON,
+            kDebugUp10, 419, 9, 82, 28);
+        AddDebugControl(L"BUTTON", L"▼ 10 px", BS_PUSHBUTTON,
+            kDebugDown10, 506, 9, 82, 28);
 
         AddDebugControl(L"STATIC", L"Размер пони (%):", SS_LEFT,
             0, 12, 48, 150, 26);
         debugScaleEdit_ = AddDebugControl(L"EDIT", L"100",
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+            WS_BORDER | ES_AUTOHSCROLL | ES_READONLY,
             kDebugEditScale, 165, 45, 88, 27);
-        AddDebugControl(L"BUTTON", L"Применить размер", WS_TABSTOP | BS_PUSHBUTTON,
-            kDebugApplyScale, 260, 45, 105, 28);
-        AddDebugControl(L"BUTTON", L"−5%", WS_TABSTOP | BS_PUSHBUTTON,
-            kDebugScaleDown, 372, 45, 82, 28);
-        AddDebugControl(L"BUTTON", L"+5%", WS_TABSTOP | BS_PUSHBUTTON,
-            kDebugScaleUp, 461, 45, 82, 28);
-        AddDebugControl(L"BUTTON", L"Сброс", WS_TABSTOP | BS_PUSHBUTTON,
-            kDebugReset, 550, 45, 82, 28);
-        AddDebugControl(L"BUTTON", L"Закрыть", WS_TABSTOP | BS_PUSHBUTTON,
-            kDebugClose, 639, 45, 82, 28);
+        AddDebugControl(L"BUTTON", L"−1%", BS_PUSHBUTTON,
+            kDebugScaleDown1, 265, 45, 72, 28);
+        AddDebugControl(L"BUTTON", L"+1%", BS_PUSHBUTTON,
+            kDebugScaleUp1, 342, 45, 72, 28);
+        AddDebugControl(L"BUTTON", L"−5%", BS_PUSHBUTTON,
+            kDebugScaleDown5, 419, 45, 82, 28);
+        AddDebugControl(L"BUTTON", L"+5%", BS_PUSHBUTTON,
+            kDebugScaleUp5, 506, 45, 82, 28);
+        AddDebugControl(L"BUTTON", L"Сброс", BS_PUSHBUTTON,
+            kDebugReset, 593, 45, 72, 28);
+        AddDebugControl(L"BUTTON", L"Закрыть", BS_PUSHBUTTON,
+            kDebugClose, 670, 45, 82, 28);
         debugControlsCreated_ = true;
         UpdateDebugFields();
     }
 
     void UpdateDebugFields() {
         if (!debug_ || !debugYEdit_ || !debugScaleEdit_) return;
-        const int y = static_cast<int>(std::lround(previewRenderer_.DebugBaselineY()));
+        const int y = static_cast<int>(std::lround(previewRenderer_.DebugBaselineScreenY()));
         const int scale = static_cast<int>(std::lround(previewRenderer_.GetDebugPonyScale() * 100.0f));
         wchar_t yText[32]{};
         wchar_t scaleText[32]{};
@@ -993,30 +1009,28 @@ private:
 
     void ApplyDebugCommand(int id) {
         switch (id) {
-        case kDebugApplyY: {
-            wchar_t text[64]{};
-            GetWindowTextW(debugYEdit_, text, 64);
-            const float value = std::wcstof(text, nullptr);
-            previewRenderer_.SetDebugBaselineFromScreenY(value);
-            break;
-        }
         case kDebugUp:
             previewRenderer_.NudgeDebugBaseline(-1.0f);
             break;
         case kDebugDown:
             previewRenderer_.NudgeDebugBaseline(1.0f);
             break;
-        case kDebugApplyScale: {
-            wchar_t text[64]{};
-            GetWindowTextW(debugScaleEdit_, text, 64);
-            const float value = std::wcstof(text, nullptr);
-            if (value > 0.0f) previewRenderer_.SetDebugPonyScale(value / 100.0f);
+        case kDebugUp10:
+            previewRenderer_.NudgeDebugBaseline(-10.0f);
             break;
-        }
-        case kDebugScaleDown:
+        case kDebugDown10:
+            previewRenderer_.NudgeDebugBaseline(10.0f);
+            break;
+        case kDebugScaleDown1:
+            previewRenderer_.AdjustDebugPonyScale(-0.01f);
+            break;
+        case kDebugScaleUp1:
+            previewRenderer_.AdjustDebugPonyScale(0.01f);
+            break;
+        case kDebugScaleDown5:
             previewRenderer_.AdjustDebugPonyScale(-0.05f);
             break;
-        case kDebugScaleUp:
+        case kDebugScaleUp5:
             previewRenderer_.AdjustDebugPonyScale(0.05f);
             break;
         case kDebugReset:
@@ -1119,7 +1133,7 @@ private:
         case WM_COMMAND:
             if (debug_) {
                 const int id = LOWORD(wp);
-                if (id >= kDebugApplyY && id <= kDebugClose) {
+                if (id >= kDebugUp && id <= kDebugClose) {
                     ApplyDebugCommand(id);
                     return 0;
                 }
@@ -1128,7 +1142,7 @@ private:
         case WM_LBUTTONDOWN:
             if (debug_) {
                 const float y = static_cast<float>(GET_Y_LPARAM(lp));
-                if (std::abs(y - previewRenderer_.DebugBaselineY()) <= 26.0f) {
+                if (std::abs(y - previewRenderer_.DebugBaselineScreenY()) <= 32.0f) {
                     draggingDebugLine_ = true;
                     SetFocus(hwnd_);
                     SetCapture(hwnd_);
