@@ -332,9 +332,8 @@ public:
 
         const D2D1_SIZE_F sceneSize = target_->GetSize();
         DrawSky(sceneSize, seconds);
-        DrawClouds(sceneSize, seconds);
         DrawPanorama(sceneSize, seconds);
-        DrawSnow(sceneSize, seconds);
+        DrawFallingSnow(sceneSize, seconds);
         DrawPonies(sceneSize, seconds, screenNumber);
         DrawFooter(sceneSize, paused, screenNumber, screenCount, fps);
 
@@ -360,9 +359,9 @@ private:
         if (FAILED(hr)) { ReleaseTarget(); return hr; }
 
         const D2D1_GRADIENT_STOP stops[] = {
-            {0.0f, C(17, 29, 61)},
-            {0.58f, C(44, 69, 111)},
-            {1.0f, C(89, 106, 148)}
+            {0.0f, C(7, 12, 48)},
+            {0.48f, C(14, 20, 77)},
+            {1.0f, C(20, 24, 91)}
         };
         ComPtr<ID2D1GradientStopCollection> collection;
         hr = target_->CreateGradientStopCollection(stops, 3, D2D1_GAMMA_2_2,
@@ -505,106 +504,48 @@ private:
         target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x,y), rx, ry), brush_.Get());
     }
 
-    void DrawSky(D2D1_SIZE_F s, float t) {
-        // Scale the normalized gradient independently for each display viewport.
+    void DrawSky(D2D1_SIZE_F s, float) {
+        // The user-supplied panorama already contains the purple-blue sky.
+        // This gradient fills the empty area above it and meets its top edge.
         background_->SetTransform(D2D1::Matrix3x2F::Scale(1.0f, s.height));
-        target_->FillRectangle(D2D1::RectF(0,0,s.width,s.height), background_.Get());
+        target_->FillRectangle(D2D1::RectF(0.0f, 0.0f, s.width, s.height),
+                               background_.Get());
         background_->SetTransform(D2D1::Matrix3x2F::Identity());
-
-        const float mx = s.width * 0.78f;
-        const float my = s.height * 0.20f;
-        Ellipse(mx,my,s.width*0.075f,s.width*0.075f,C(160,190,235,30));
-        Ellipse(mx,my,s.width*0.052f,s.width*0.052f,C(220,232,248,44));
-        Ellipse(mx,my,s.width*0.025f,s.width*0.025f,C(239,244,251));
-
-        constexpr std::array<D2D1_POINT_2F,16> stars{{
-            {0.06f,0.12f},{0.14f,0.31f},{0.23f,0.08f},{0.32f,0.21f},
-            {0.41f,0.11f},{0.53f,0.26f},{0.61f,0.08f},{0.69f,0.38f},
-            {0.91f,0.11f},{0.96f,0.34f},{0.35f,0.42f},{0.82f,0.31f},
-            {0.18f,0.48f},{0.48f,0.38f},{0.74f,0.12f},{0.57f,0.47f}
-        }};
-        for (size_t i=0; i<stars.size(); ++i) {
-            const float pulse = 0.55f + 0.45f*std::sin(t*1.35f + static_cast<float>(i)*1.71f);
-            const float x=stars[i].x*s.width, y=stars[i].y*s.height;
-            const float dot=(i%4==0)?3.5f:2.0f;
-            const BYTE alpha=static_cast<BYTE>(90+140*pulse);
-            Fill(D2D1::RectF(x,y,x+dot,y+dot),C(218,233,255,alpha));
-            if (i%4==0) {
-                Fill(D2D1::RectF(x+dot*.42f,y-dot,x+dot*.58f,y+dot*2),C(218,233,255,static_cast<BYTE>(alpha*.7f)));
-                Fill(D2D1::RectF(x-dot,y+dot*.42f,x+dot*2,y+dot*.58f),C(218,233,255,static_cast<BYTE>(alpha*.7f)));
-            }
-        }
     }
 
-    void DrawClouds(D2D1_SIZE_F s, float t) {
-        const float travel=std::fmod(t*15.0f,s.width+260.0f);
-        for (int i=0;i<3;++i) {
-            const float direction=(i%2==0)?1.0f:-0.64f;
-            const float x=std::fmod(s.width*(0.12f+0.39f*i)+travel*direction+s.width+220.0f,
-                                    s.width+260.0f)-130.0f;
-            const float y=s.height*(0.24f+0.095f*i);
-            const float q=0.72f+0.12f*i;
-            Ellipse(x,y,44*q,10*q,C(194,214,241,28));
-            Ellipse(x+27*q,y-5*q,31*q,13*q,C(194,214,241,28));
-            Ellipse(x+53*q,y,37*q,10*q,C(194,214,241,28));
-        }
+    float PanoramaHeight(D2D1_SIZE_F s) const {
+        if (panoramaWidth_ == 0 || panoramaHeight_ == 0) return 0.0f;
+        const float nativeAspectHeight = s.width *
+            static_cast<float>(panoramaHeight_) /
+            static_cast<float>(panoramaWidth_);
+        return std::min(s.height * 0.68f, nativeAspectHeight);
     }
 
-    void DrawCityFallback(D2D1_SIZE_F s) {
-        const float base=s.height*0.94f;
-        constexpr std::array<float,13> distantHeights{{.18f,.23f,.16f,.26f,.20f,.30f,.17f,.25f,.19f,.28f,.17f,.22f,.18f}};
-        const float fw=s.width/static_cast<float>(distantHeights.size());
-        for (size_t i=0;i<distantHeights.size();++i) {
-            const float left=static_cast<float>(i)*fw-3, top=base-s.height*distantHeights[i];
-            Fill(D2D1::RectF(left,top,left+fw+7,s.height), i%2?C(49,75,117):C(43,67,107));
-        }
-
-        constexpr std::array<float,12> heights{{.16f,.24f,.18f,.31f,.21f,.27f,.17f,.34f,.20f,.28f,.18f,.25f}};
-        const float bw=s.width/static_cast<float>(heights.size());
-        for (size_t i=0;i<heights.size();++i) {
-            const float left=static_cast<float>(i)*bw-2, right=left+bw+5;
-            const float top=base-s.height*heights[i];
-            Fill(D2D1::RectF(left,top,right,base), i%3?C(28,46,82):C(22,38,72));
-            Fill(D2D1::RectF(left,top,right,top+3),C(77,104,147));
-            if (i%3==1) Fill(D2D1::RectF(left+bw*.32f,top-8,left+bw*.68f,top),C(37,58,95));
-
-            const float ww=std::max(3.0f,bw*.11f), wh=5.0f, gx=std::max(4.0f,bw*.15f);
-            int row=0;
-            for (float y=top+12; y+wh<base-5 && row<18; y+=14,++row) {
-                for (int col=0;col<2;++col) {
-                    const float x=left+6+col*(ww+gx);
-                    if (x+ww>=right-3) continue;
-                    const bool lit=((static_cast<int>(i)*5+row*3+col*7)%5)!=0;
-                    Fill(D2D1::RectF(x,y,x+ww,y+wh),lit?C(244,194,118,215):C(124,167,211,60));
-                    if (lit) Fill(D2D1::RectF(x+1,y+1,x+ww*.55f,y+2),C(255,239,181,120));
-                }
-            }
-        }
-
-        Fill(D2D1::RectF(0,base,s.width,s.height),C(15,27,55));
-        Fill(D2D1::RectF(0,base,s.width,base+2),C(102,139,184,110));
-        Ellipse(s.width*.22f,base+22,s.width*.34f,s.height*.075f,C(28,46,82));
-        Ellipse(s.width*.78f,base+26,s.width*.38f,s.height*.08f,C(23,39,73));
+    float SnowLineY(D2D1_SIZE_F s) const {
+        const float artHeight = PanoramaHeight(s);
+        if (artHeight <= 0.0f) return s.height * 0.92f;
+        return s.height - artHeight * (1.0f - 0.907f);
     }
 
     void DrawPanorama(D2D1_SIZE_F s, float seconds) {
-        if (!panoramaBitmap_ || panoramaWidth_ == 0 || panoramaHeight_ <= 270) {
-            DrawCityFallback(s);
+        if (!panoramaBitmap_ || panoramaWidth_ == 0 || panoramaHeight_ == 0) {
+            // Keep a clean sky if the PNG is missing; never draw the old city.
             return;
         }
 
-        const float groundY = s.height * 0.74f;
-        const float targetArtHeight = std::clamp(s.height * 0.285f, 180.0f, 280.0f);
-        const float sourceArtHeight = static_cast<float>(panoramaHeight_ - 270U);
-        const float tileWidth = static_cast<float>(panoramaWidth_) *
-            (targetArtHeight / sourceArtHeight);
+        const float artHeight = PanoramaHeight(s);
+        if (artHeight <= 0.0f) return;
+        const float tileWidth = artHeight *
+            static_cast<float>(panoramaWidth_) /
+            static_cast<float>(panoramaHeight_);
         if (tileWidth <= 0.0f) return;
 
         const float loopWidth = tileWidth * 2.0f;
-        const float offset = PonyPositiveLoopOffset(seconds, 64.0f, loopWidth);
-        const float top = groundY - targetArtHeight;
+        // Positive offset moves the scenery to the right, matching Android.
+        const float offset = PonyPositiveLoopOffset(seconds, 38.0f, loopWidth);
+        const float top = s.height - artHeight;
         const D2D1_RECT_F source = D2D1::RectF(
-            0.0f, 270.0f, static_cast<float>(panoramaWidth_),
+            0.0f, 0.0f, static_cast<float>(panoramaWidth_),
             static_cast<float>(panoramaHeight_));
 
         const int firstTile = static_cast<int>(std::floor(-offset / tileWidth)) - 1;
@@ -612,11 +553,12 @@ private:
         for (int tileIndex = firstTile; tileIndex <= lastTile; ++tileIndex) {
             const float tileLeft = tileIndex * tileWidth + offset;
             const D2D1_RECT_F destination = D2D1::RectF(
-                tileLeft, top, tileLeft + tileWidth, groundY);
+                tileLeft, top, tileLeft + tileWidth, s.height);
 
             if ((tileIndex % 2) != 0) {
                 target_->SetTransform(D2D1::Matrix3x2F::Scale(
-                    -1.0f, 1.0f, D2D1::Point2F(tileLeft + tileWidth * 0.5f, 0.0f)));
+                    -1.0f, 1.0f,
+                    D2D1::Point2F(tileLeft + tileWidth * 0.5f, 0.0f)));
                 target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
                     D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
                 target_->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -627,79 +569,36 @@ private:
         }
     }
 
-    void DrawSnow(D2D1_SIZE_F s, float seconds) {
-        const float groundY = s.height * 0.74f;
-        if (s.height <= groundY || s.width <= 0.0f) return;
-        Fill(D2D1::RectF(0.0f, groundY, s.width, s.height), C(229,241,248));
+    void DrawFallingSnow(D2D1_SIZE_F s, float seconds) {
+        if (s.width <= 0.0f || s.height <= 0.0f) return;
 
-        DrawSnowDriftLayer(s, groundY, seconds, 0.105f, 0.050f, 0.92f, 0.13f, 0.35f,
-                           C(243,249,252), C(255,255,255,190), 1.4f);
-        DrawSnowDriftLayer(s, groundY, seconds, 0.405f, 0.090f, 0.70f, 0.29f, 2.15f,
-                           C(229,240,247), C(255,255,255,145), 1.1f);
-        DrawSnowDriftLayer(s, groundY, seconds, 0.735f, 0.105f, 0.52f, 0.47f, 4.05f,
-                           C(211,229,240), C(255,255,255,105), 0.9f);
-    }
-
-    void DrawSnowDriftLayer(D2D1_SIZE_F s, float groundY, float seconds,
-                            float baseFraction, float amplitudeFraction,
-                            float wavelengthFraction, float parallaxFactor, float phase,
-                            D2D1_COLOR_F fillColor, D2D1_COLOR_F highlightColor,
-                            float highlightWidth) {
-        const float remainingHeight = s.height - groundY;
-        const float period = std::max(s.width * wavelengthFraction, 180.0f);
-        const float amplitude = remainingHeight * amplitudeFraction;
-        const float baseOffset = remainingHeight * baseFraction;
-        const float travel = PonySnowTravel(seconds, 64.0f, parallaxFactor);
-        const float twoPi = 6.28318530718f;
-        const float step = std::max(12.0f, s.width / 80.0f);
-
-        std::vector<D2D1_POINT_2F> ridge;
-        for (float x = 0.0f; x < s.width; x += step) {
-            const float wave = twoPi * (x - travel) / period + phase;
-            const float broad = std::sin(wave);
-            const float detail = std::sin(wave * 2.17f + phase * 0.61f);
-            const float y = groundY + baseOffset +
-                amplitude * (broad * 0.78f + detail * 0.22f);
-            ridge.push_back(D2D1::Point2F(x, y));
+        // Deterministic flakes avoid per-frame allocations and random-number work.
+        constexpr unsigned int flakes = 88;
+        const float time = std::max(0.0f, seconds);
+        for (unsigned int i = 0; i < flakes; ++i) {
+            const float seed = static_cast<float>(i);
+            const float baseX = std::fmod(seed * 127.13f + seed * seed * 17.7f,
+                                         s.width);
+            const float speed = 16.0f + static_cast<float>((i * 13U) % 23U);
+            const float fall = std::fmod(seed * 83.7f + time * speed,
+                                         s.height + 16.0f);
+            const float drift = std::fmod(time * (4.0f + (i % 5U) * 1.8f),
+                                          s.width);
+            const float x = std::fmod(baseX + drift + s.width, s.width);
+            const float y = fall - 8.0f;
+            const float size = (i % 9U == 0U) ? 3.0f : 2.0f;
+            const BYTE alpha = static_cast<BYTE>(125U + (i * 17U) % 105U);
+            Fill(D2D1::RectF(x, y, x + size, y + size),
+                 C(239, 246, 255, alpha));
         }
-        const float endWave = twoPi * (s.width - travel) / period + phase;
-        const float endY = groundY + baseOffset + amplitude *
-            (std::sin(endWave) * 0.78f +
-             std::sin(endWave * 2.17f + phase * 0.61f) * 0.22f);
-        ridge.push_back(D2D1::Point2F(s.width, endY));
-        if (ridge.size() < 2) return;
-
-        ComPtr<ID2D1PathGeometry> fillGeometry;
-        ComPtr<ID2D1GeometrySink> fillSink;
-        if (FAILED(factory_->CreatePathGeometry(fillGeometry.GetAddressOf())) ||
-            FAILED(fillGeometry->Open(fillSink.GetAddressOf()))) return;
-        fillSink->BeginFigure(ridge.front(), D2D1_FIGURE_BEGIN_FILLED);
-        for (size_t i = 1; i < ridge.size(); ++i) fillSink->AddLine(ridge[i]);
-        fillSink->AddLine(D2D1::Point2F(s.width, s.height));
-        fillSink->AddLine(D2D1::Point2F(0.0f, s.height));
-        fillSink->EndFigure(D2D1_FIGURE_END_CLOSED);
-        if (FAILED(fillSink->Close())) return;
-        brush_->SetColor(fillColor);
-        target_->FillGeometry(fillGeometry.Get(), brush_.Get());
-
-        ComPtr<ID2D1PathGeometry> lineGeometry;
-        ComPtr<ID2D1GeometrySink> lineSink;
-        if (FAILED(factory_->CreatePathGeometry(lineGeometry.GetAddressOf())) ||
-            FAILED(lineGeometry->Open(lineSink.GetAddressOf()))) return;
-        lineSink->BeginFigure(ridge.front(), D2D1_FIGURE_BEGIN_HOLLOW);
-        for (size_t i = 1; i < ridge.size(); ++i) lineSink->AddLine(ridge[i]);
-        lineSink->EndFigure(D2D1_FIGURE_END_OPEN);
-        if (FAILED(lineSink->Close())) return;
-        brush_->SetColor(highlightColor);
-        target_->DrawGeometry(lineGeometry.Get(), brush_.Get(), highlightWidth);
     }
 
     void DrawPonies(D2D1_SIZE_F s, float seconds, unsigned int screenNumber) {
         if (sprites_.empty()) return;
-        const float groundY = s.height * 0.74f;
-        const float desiredHeight = std::clamp(std::min(s.width, s.height) * 0.0833f,
-                                               76.0f, 90.0f);
-        const float slotWidth = std::clamp(desiredHeight * 1.9f, 148.0f, 180.0f);
+        const float groundY = SnowLineY(s);
+        const float desiredHeight = std::clamp(std::min(s.width, s.height) * 0.075f,
+                                               68.0f, 84.0f);
+        const float slotWidth = std::clamp(desiredHeight * 1.9f, 140.0f, 168.0f);
         const float margin = std::clamp(std::min(s.width, s.height) * 0.015f, 6.0f, 14.0f);
         const float availableWidth = std::max(1.0f, s.width - margin * 2.0f);
         const unsigned int count = std::clamp(
