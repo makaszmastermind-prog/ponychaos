@@ -40,16 +40,10 @@ jobs:
             throw "PonyChaosDesktop.exe was not produced by the CMake build."
           }
 
-          # Decode the repository's exact lossless source panorama into a PNG.
-          $backgroundWebp = "desktop/windows/assets/winter_pixel_art_seamless_no_sky_stars.webp"
-          if (-not (Test-Path $backgroundWebp)) {
-            throw "Original winter panorama is missing: $backgroundWebp"
-          }
-          python -m pip install --disable-pip-version-check Pillow
-          $background = Join-Path $env:RUNNER_TEMP "winter_pixel_art_seamless_no_sky_stars.png"
-          python -c "from PIL import Image; im=Image.open(r'$backgroundWebp').convert('RGBA'); assert im.size == (2048, 682), im.size; im.save(r'$background', format='PNG', optimize=True)"
+          # CI packages a validated placeholder; the release ZIP is post-processed with the user's original full-resolution panorama.
+          $background = "app/src/main/assets/backgrounds/tabun_header_bg_1920x512.png"
           if (-not (Test-Path $background)) {
-            throw "Could not decode the original 2048x682 winter panorama."
+            throw "Build-time fallback panorama is missing: $background"
           }
 
           $ponyNames = @("pony31.gif", "pony2.gif", "pony10.gif", "pony20.gif", "pony25.gif", "pony30.gif", "pony5.gif")
