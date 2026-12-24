@@ -151,6 +151,25 @@ struct WorkerSearch {
     std::vector<HWND> candidates;
 };
 
+struct FpsMeter {
+    ULONGLONG sampleStart = 0;
+    UINT frameCount = 0;
+    UINT measuredFps = 0;
+
+    void OnFrame(ULONGLONG now) {
+        if (sampleStart == 0) sampleStart = now;
+        ++frameCount;
+        const ULONGLONG elapsed = now - sampleStart;
+        if (elapsed >= 1000) {
+            measuredFps = static_cast<UINT>(std::lround(
+                static_cast<double>(frameCount) * 1000.0 /
+                static_cast<double>(std::max<ULONGLONG>(1, elapsed))));
+            frameCount = 0;
+            sampleStart = now;
+        }
+    }
+};
+
 void AddWorkerCandidate(WorkerSearch& search, HWND candidate) {
     if (!candidate || !IsWindow(candidate)) return;
     if (std::find(search.candidates.begin(), search.candidates.end(), candidate) ==
@@ -482,7 +501,8 @@ public:
     }
 
     void Draw(HWND hwnd, float seconds, bool paused,
-              unsigned int screenNumber, unsigned int screenCount, unsigned int fps,
+              unsigned int screenNumber, unsigned int screenCount,
+              unsigned int targetFps, unsigned int measuredFps,
               bool debugOverlay = false) {
         if (!target_ && FAILED(CreateTarget(hwnd))) return;
 
@@ -494,7 +514,7 @@ public:
         DrawPanorama(sceneSize, seconds);
         DrawFallingSnow(sceneSize, seconds);
         DrawPonies(sceneSize, seconds, screenNumber);
-        DrawFooter(sceneSize, paused, screenNumber, screenCount, fps);
+        DrawFooter(sceneSize, paused, screenNumber, screenCount, targetFps, measuredFps);
         if (debugOverlay) DrawDebugOverlay(sceneSize);
 
         if (target_->EndDraw() == D2DERR_RECREATE_TARGET) ReleaseTarget();
@@ -990,7 +1010,8 @@ private:
     }
 
     void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int screenNumber,
-                    unsigned int screenCount, unsigned int fps) {
+                    unsigned int screenCount, unsigned int targetFps,
+                    unsigned int measuredFps) {
         if (titleFormat_) {
             const auto title=D2D1::RectF(0,s.height*.055f,s.width,s.height*.055f+42);
             brush_->SetColor(C(238,244,255,230));
@@ -1000,8 +1021,9 @@ private:
             const std::wstring caption = paused
                 ? L"АНИМАЦИЯ ПРИОСТАНОВЛЕНА"
                 : L"ЭКРАН " + std::to_wstring(screenNumber) + L"/" +
-                  std::to_wstring(screenCount) + L"  •  " +
-                  std::to_wstring(fps) + L" FPS";
+                  std::to_wstring(screenCount) + L"  •  FPS " +
+                  (measuredFps > 0 ? std::to_wstring(measuredFps) : L"—") +
+                  L"/" + std::to_wstring(targetFps);
             const auto footer=D2D1::RectF(0,s.height*.91f,s.width,s.height*.91f+28);
             brush_->SetColor(C(206,221,245,180));
             target_->DrawText(caption.c_str(),static_cast<UINT32>(caption.size()),
@@ -1045,8 +1067,9 @@ class App {
         std::unique_ptr<Renderer> renderer;
         ULONGLONG startTime = 0;
         float phaseOffset = 0.0f;
-        UINT fps = 30;
+        UINT fps = 30; // requested per-monitor frame cap
         UINT timerIntervalMs = 33;
+        FpsMeter fpsMeter;
     };
 
     struct MonitorCollection {
@@ -1359,7 +1382,9 @@ private:
             if (preview_) {
                 previewRenderer_.EnsureTarget(hwnd_);
                 const float elapsed = static_cast<float>(GetTickCount64() - startTime_) / 1000.0f;
-                previewRenderer_.Draw(hwnd_, elapsed, false, 1, 1, 30, debug_);
+                previewFpsMeter_.OnFrame(GetTickCount64());
+                previewRenderer_.Draw(hwnd_, elapsed, false, 1, 1,
+                    30, previewFpsMeter_.measuredFps, debug_);
             }
             EndPaint(hwnd_, &ps);
             return 0;
@@ -1458,11 +1483,14 @@ private:
             BeginPaint(hwnd, &ps);
             if (surface && surface->renderer) {
                 surface->renderer->EnsureTarget(hwnd);
+                const ULONGLONG now = GetTickCount64();
+                surface->fpsMeter.OnFrame(now);
                 const float elapsed =
-                    static_cast<float>(GetTickCount64() - surface->startTime) / 1000.0f;
+                    static_cast<float>(now - surface->startTime) / 1000.0f;
                 surface->renderer->Draw(hwnd, elapsed + surface->phaseOffset, paused_,
                     static_cast<unsigned int>(SurfaceIndex(hwnd) + 1),
-                    static_cast<unsigned int>(surfaces_.size()), surface->fps);
+                    static_cast<unsigned int>(surfaces_.size()),
+                    surface->fps, surface->fpsMeter.measuredFps);
             }
             EndPaint(hwnd, &ps);
             return 0;
@@ -1723,6 +1751,7 @@ private:
     ULONGLONG startTime_ = GetTickCount64();
     NOTIFYICONDATAW tray_{};
     Renderer previewRenderer_;
+    FpsMeter previewFpsMeter_;
     std::vector<std::unique_ptr<Surface>> surfaces_;
 };
 }
