@@ -1190,21 +1190,11 @@ private:
         const LONG baseline = static_cast<LONG>(std::lround(groundY));
 
         for (unsigned int i = 0; i < count; ++i) {
-            // Give every slot its own randomized timer phase and a slightly
-            // different interval (75–125% of the selected value), so ponies
-            // change independently instead of all swapping at once.
-            unsigned int slotSeed = (i + 1U) * 2891336453U +
-                screenNumber * 277803737U + 0x9E3779B9U;
-            slotSeed ^= slotSeed >> 16U;
-            slotSeed *= 2246822519U;
-            slotSeed ^= slotSeed >> 13U;
-            const float intervalFactor = 0.75f +
-                static_cast<float>((slotSeed >> 8U) % 501U) / 1000.0f;
-            const double interval = std::max(1.0,
-                static_cast<double>(switchPeriod) * intervalFactor);
-            const double phase = static_cast<double>(slotSeed % switchPeriod);
+            // Each pony gets its own staggered change timer. A small integer
+            // hash makes the next selection deterministic, random-looking and
+            // allocation-free; different monitors and slots do not synchronize.
             const unsigned int period = static_cast<unsigned int>(
-                std::max(0.0, std::floor((seconds + phase) / interval)));
+                std::max(0.0, std::floor(seconds / switchPeriod)));
             unsigned int seed = period * 747796405U +
                 (i + 1U) * 2891336453U + screenNumber * 277803737U;
             seed = (seed ^ (seed >> 16U)) * 2246822519U;
@@ -2171,72 +2161,6 @@ private:
             left + 240, y - 2, 150, 30);
         y += 38;
 
-        CreateSettingsControl(L"STATIC", L"Пони и снег",
-            SS_LEFT, 0, left, y, 600, 22);
-        y += 28;
-
-        snowCheckbox_ = CreateSettingsControl(L"BUTTON", L"Включить снег",
-            BS_AUTOCHECKBOX | WS_TABSTOP, kSettingsSnow,
-            left, y, 180, 26);
-        SendMessageW(snowCheckbox_, BM_SETCHECK,
-            ReadSnowEnabledSetting() ? BST_CHECKED : BST_UNCHECKED, 0);
-        y += 32;
-
-        CreateSettingsControl(L"STATIC", L"Количество пони на экране:",
-            SS_LEFT, 0, left, y + 4, 210, 24);
-        ponyCountCombo_ = CreateSettingsControl(L"COMBOBOX", L"",
-            CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-            kSettingsPonyCount, left + 220, y, 210, 220);
-        for (int count = 0; count <= 24; ++count) {
-            const std::wstring label = count == 0
-                ? L"Автоматически по ширине экрана"
-                : std::to_wstring(count) + L" пони";
-            const LRESULT index = SendMessageW(ponyCountCombo_, CB_ADDSTRING, 0,
-                reinterpret_cast<LPARAM>(label.c_str()));
-            SendMessageW(ponyCountCombo_, CB_SETITEMDATA,
-                static_cast<WPARAM>(index), static_cast<LPARAM>(count));
-        }
-        const int configuredPonyCount = ReadSceneIntSetting(L"PonyCount", 0, 0, 24);
-        SendMessageW(ponyCountCombo_, CB_SETCURSEL,
-            static_cast<WPARAM>(configuredPonyCount), 0);
-        y += 34;
-
-        CreateSettingsControl(L"STATIC", L"Менять пони каждые:",
-            SS_LEFT, 0, left, y + 4, 210, 24);
-        ponyTimerCombo_ = CreateSettingsControl(L"COMBOBOX", L"",
-            CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-            kSettingsPonyTimer, left + 220, y, 210, 220);
-        const std::array<int, 9> timerChoices{5, 15, 30, 45, 60, 90, 120, 300, 600};
-        int selectedTimerIndex = 3;
-        const int configuredTimer = ReadSceneIntSetting(L"PonySwitchSeconds", 45, 5, 3600);
-        for (size_t i = 0; i < timerChoices.size(); ++i) {
-            const int seconds = timerChoices[i];
-            std::wstring label = seconds < 60
-                ? std::to_wstring(seconds) + L" сек."
-                : std::to_wstring(seconds / 60) + L" мин.";
-            const LRESULT index = SendMessageW(ponyTimerCombo_, CB_ADDSTRING, 0,
-                reinterpret_cast<LPARAM>(label.c_str()));
-            SendMessageW(ponyTimerCombo_, CB_SETITEMDATA,
-                static_cast<WPARAM>(index), static_cast<LPARAM>(seconds));
-            if (seconds == configuredTimer) selectedTimerIndex = static_cast<int>(index);
-        }
-        if (std::find(timerChoices.begin(), timerChoices.end(), configuredTimer) ==
-            timerChoices.end()) {
-            const std::wstring label = std::to_wstring(configuredTimer) + L" сек.";
-            const LRESULT index = SendMessageW(ponyTimerCombo_, CB_ADDSTRING, 0,
-                reinterpret_cast<LPARAM>(label.c_str()));
-            SendMessageW(ponyTimerCombo_, CB_SETITEMDATA,
-                static_cast<WPARAM>(index), static_cast<LPARAM>(configuredTimer));
-            selectedTimerIndex = static_cast<int>(index);
-        }
-        SendMessageW(ponyTimerCombo_, CB_SETCURSEL,
-            static_cast<WPARAM>(selectedTimerIndex), 0);
-        y += 40;
-
-        CreateSettingsControl(L"STATIC", L"Каждый пони меняется отдельно в случайный момент; размер настраивается выше.",
-            SS_LEFT, 0, left, y, 680, 24);
-        y += 34;
-
         CreateSettingsControl(L"STATIC", L"Внешний вид (настраивается здесь, без отдельного калибратора)",
             SS_LEFT, 0, left, y, 680, 22);
         y += 28;
@@ -2540,33 +2464,6 @@ private:
         AttachToDesktop();
     }
 
-    void SaveSnowPreference() {
-        const bool enabled = snowCheckbox_ &&
-            SendMessageW(snowCheckbox_, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        WriteSnowEnabledSetting(enabled);
-        AttachToDesktop();
-    }
-
-    void SavePonyCountPreference() {
-        if (!ponyCountCombo_) return;
-        const LRESULT selected = SendMessageW(ponyCountCombo_, CB_GETCURSEL, 0, 0);
-        if (selected == CB_ERR) return;
-        const int count = static_cast<int>(SendMessageW(
-            ponyCountCombo_, CB_GETITEMDATA, static_cast<WPARAM>(selected), 0));
-        WriteSceneIntSetting(L"PonyCount", std::clamp(count, 0, 24));
-        AttachToDesktop();
-    }
-
-    void SavePonyTimerPreference() {
-        if (!ponyTimerCombo_) return;
-        const LRESULT selected = SendMessageW(ponyTimerCombo_, CB_GETCURSEL, 0, 0);
-        if (selected == CB_ERR) return;
-        const int seconds = static_cast<int>(SendMessageW(
-            ponyTimerCombo_, CB_GETITEMDATA, static_cast<WPARAM>(selected), 0));
-        WriteSceneIntSetting(L"PonySwitchSeconds", std::clamp(seconds, 5, 3600));
-        AttachToDesktop();
-    }
-
     LRESULT HandleSettings(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (settingsCreating_ && !settingsHwnd_) settingsHwnd_ = hwnd;
         switch (msg) {
@@ -2580,15 +2477,6 @@ private:
                 return 0;
             case kSettingsShowFps:
                 SaveShowFpsPreference();
-                return 0;
-            case kSettingsSnow:
-                SaveSnowPreference();
-                return 0;
-            case kSettingsPonyCount:
-                if (HIWORD(wp) == CBN_SELCHANGE) SavePonyCountPreference();
-                return 0;
-            case kSettingsPonyTimer:
-                if (HIWORD(wp) == CBN_SELCHANGE) SavePonyTimerPreference();
                 return 0;
             case kSettingsBackground:
                 ChooseCustomBackground();
@@ -2650,9 +2538,6 @@ private:
             sceneBackgroundValue_ = nullptr;
             scenePonyValue_ = nullptr;
             sceneLineValue_ = nullptr;
-            snowCheckbox_ = nullptr;
-            ponyCountCombo_ = nullptr;
-            ponyTimerCombo_ = nullptr;
             return 0;
         default:
             break;
@@ -2709,9 +2594,6 @@ private:
     HWND sceneBackgroundValue_ = nullptr;
     HWND scenePonyValue_ = nullptr;
     HWND sceneLineValue_ = nullptr;
-    HWND snowCheckbox_ = nullptr;
-    HWND ponyCountCombo_ = nullptr;
-    HWND ponyTimerCombo_ = nullptr;
     bool userPaused_ = false;
     bool systemPaused_ = false;
     bool paused_ = false;
