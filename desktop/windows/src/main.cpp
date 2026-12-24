@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cwchar>
 #include <filesystem>
 #include <memory>
 #include <iomanip>
@@ -978,45 +979,14 @@ private:
         UpdateDebugFields();
     }
 
-    void LayoutDebugControls() {
-        if (!debug_ || !hwnd_) return;
-        // The panel is intentionally compact and stays at the upper-left,
-        // leaving the animated scene visible on wide and narrow monitors.
-        const int row1Y = 9;
-        const int row2Y = 45;
-        const int h = 28;
-        const struct { int id, x, y, w; } positions[] = {
-            { 0, 12, row1Y, 150 }, { kDebugEditY, 165, row1Y, 88 },
-            { kDebugApplyY, 260, row1Y, 105 }, { kDebugUp, 372, row1Y, 82 },
-            { kDebugDown, 461, row1Y, 82 },
-            { 0, 12, row2Y, 150 }, { kDebugEditScale, 165, row2Y, 88 },
-            { kDebugApplyScale, 260, row2Y, 105 }, { kDebugScaleDown, 372, row2Y, 82 },
-            { kDebugScaleUp, 461, row2Y, 82 }, { kDebugReset, 550, row2Y, 82 },
-            { kDebugClose, 639, row2Y, 82 }
-        };
-        (void)positions;
-        for (const int id : {kDebugEditY, kDebugApplyY, kDebugUp, kDebugDown,
-                             kDebugEditScale, kDebugApplyScale, kDebugScaleDown,
-                             kDebugScaleUp, kDebugReset, kDebugClose}) {
-            if (HWND control = GetDlgItem(hwnd_, id)) {
-                RECT r{};
-                GetWindowRect(control, &r);
-                MapWindowPoints(HWND_DESKTOP, hwnd_, reinterpret_cast<POINT*>(&r), 2);
-                SetWindowPos(control, nullptr, r.left, r.top, r.right - r.left,
-                    r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-            }
-        }
-        (void)h;
-    }
-
     void UpdateDebugFields() {
         if (!debug_ || !debugYEdit_ || !debugScaleEdit_) return;
         const int y = static_cast<int>(std::lround(previewRenderer_.DebugBaselineY()));
         const int scale = static_cast<int>(std::lround(previewRenderer_.GetDebugPonyScale() * 100.0f));
         wchar_t yText[32]{};
         wchar_t scaleText[32]{};
-        swprintf_s(yText, L"%d", y);
-        swprintf_s(scaleText, L"%d", scale);
+        swprintf_s(yText, _countof(yText), L"%d", y);
+        swprintf_s(scaleText, _countof(scaleText), L"%d", scale);
         SetWindowTextW(debugYEdit_, yText);
         SetWindowTextW(debugScaleEdit_, scaleText);
     }
@@ -1144,7 +1114,6 @@ private:
         case WM_SIZE:
             if (preview_) {
                 previewRenderer_.Resize(LOWORD(lp), HIWORD(lp));
-                LayoutDebugControls();
             }
             return 0;
         case WM_COMMAND:
