@@ -43,7 +43,7 @@ jobs:
           }
 
           $ponyNames = @("pony31.gif", "pony2.gif", "pony10.gif", "pony20.gif", "pony25.gif", "pony30.gif", "pony5.gif")
-          $package = "Pony-Chaos-Desktop-v0.1.3-Windows-x64"
+          $package = "Pony-Chaos-Desktop-v0.1.4-Windows-x64"
           New-Item -ItemType Directory -Force -Path "$package/assets/ponies" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
           Copy-Item $background "$package/assets/panorama.png"
@@ -60,7 +60,7 @@ jobs:
       - name: Upload Windows ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Pony-Chaos-Desktop-v0.1.3-Windows-x64
-          path: Pony-Chaos-Desktop-v0.1.3-Windows-x64.zip
+          name: Pony-Chaos-Desktop-v0.1.4-Windows-x64
+          path: Pony-Chaos-Desktop-v0.1.4-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
