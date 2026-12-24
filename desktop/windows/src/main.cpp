@@ -62,6 +62,19 @@ constexpr int kSettingsBackground = 3002;
 constexpr int kSettingsAddPonies = 3003;
 constexpr int kSettingsOpenData = 3004;
 constexpr int kSettingsClose = 3005;
+constexpr int kSettingsShowFps = 3006;
+constexpr int kSettingsFpsColor = 3007;
+constexpr int kSettingsOpenPonies = 3008;
+constexpr int kSettingsOpenBackgrounds = 3009;
+constexpr int kSettingsOpenLibrary = 3010;
+constexpr int kSettingsBgDown = 3011;
+constexpr int kSettingsBgUp = 3012;
+constexpr int kSettingsPonyDown = 3013;
+constexpr int kSettingsPonyUp = 3014;
+constexpr int kSettingsLineUp = 3015;
+constexpr int kSettingsLineDown = 3016;
+constexpr int kSettingsSceneReset = 3017;
+constexpr UINT kFpsNotConfigured = std::numeric_limits<UINT>::max();
 constexpr int kDebugEditY = 2101;
 constexpr int kDebugUp = 2102;
 constexpr int kDebugDown = 2103;
@@ -131,12 +144,26 @@ std::filesystem::path PanoramaAssetPath() {
     return AssetDirectoryPath() / L"panorama.png";
 }
 std::filesystem::path UserDataDirectoryPath() {
-    wchar_t root[MAX_PATH]{};
-    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE,
-            nullptr, SHGFP_TYPE_CURRENT, root))) return {};
-    const auto directory = std::filesystem::path(root) / L"PonyChaos";
+    wchar_t documents[MAX_PATH]{};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL | CSIDL_FLAG_CREATE,
+            nullptr, SHGFP_TYPE_CURRENT, documents))) return {};
+    const auto directory = std::filesystem::path(documents) / L"Pony Chaos";
     std::error_code ec;
     std::filesystem::create_directories(directory, ec);
+
+    // One-time migration from the earlier hidden AppData location, preserving
+    // existing settings, backgrounds and user GIFs.
+    wchar_t localAppData[MAX_PATH]{};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE,
+            nullptr, SHGFP_TYPE_CURRENT, localAppData))) {
+        const auto legacy = std::filesystem::path(localAppData) / L"PonyChaos";
+        const bool hasNewSettings = std::filesystem::exists(directory / L"settings.ini", ec);
+        if (!hasNewSettings && std::filesystem::exists(legacy, ec) && legacy != directory) {
+            std::filesystem::copy(legacy, directory,
+                std::filesystem::copy_options::recursive |
+                std::filesystem::copy_options::skip_existing, ec);
+        }
+    }
     return directory;
 }
 
@@ -147,7 +174,7 @@ std::filesystem::path SettingsFilePath() {
 
 std::filesystem::path UserPonyDirectoryPath() {
     const auto root = UserDataDirectoryPath();
-    const auto directory = root.empty() ? std::filesystem::path{} : root / L"ponies";
+    const auto directory = root.empty() ? std::filesystem::path{} : root / L"Ponies";
     if (!directory.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(directory, ec);
@@ -157,7 +184,7 @@ std::filesystem::path UserPonyDirectoryPath() {
 
 std::filesystem::path UserBackgroundDirectoryPath() {
     const auto root = UserDataDirectoryPath();
-    const auto directory = root.empty() ? std::filesystem::path{} : root / L"backgrounds";
+    const auto directory = root.empty() ? std::filesystem::path{} : root / L"Backgrounds";
     if (!directory.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(directory, ec);
@@ -182,9 +209,19 @@ std::filesystem::path SelectedPanoramaAssetPath() {
 
 UINT ReadDisplayFpsSetting(const std::wstring& deviceName) {
     const auto settings = SettingsFilePath();
-    if (settings.empty()) return 0;
-    const UINT value = GetPrivateProfileIntW(deviceName.c_str(), L"FPS", 0, settings.c_str());
-    return value == 0 ? 0U : std::clamp(value, 15U, 240U);
+    if (settings.empty()) return kFpsNotConfigured;
+    wchar_t raw[32]{};
+    if (GetPrivateProfileStringW(deviceName.c_str(), L"FPS", L"", raw,
+            static_cast<DWORD>(std::size(raw)), settings.c_str()) == 0) {
+        return kFpsNotConfigured;
+    }
+    wchar_t* end = nullptr;
+    const unsigned long value = std::wcstoul(raw, &end, 10);
+    if (end == raw || (end && *end != L'\\0') || value > 240UL) {
+        return kFpsNotConfigured;
+    }
+    if (value == 0UL) return 0U; // Explicitly selected Auto mode.
+    return std::clamp(static_cast<UINT>(value), 15U, 240U);
 }
 
 void WriteDisplayFpsSetting(const std::wstring& deviceName, UINT fps) {
@@ -192,6 +229,58 @@ void WriteDisplayFpsSetting(const std::wstring& deviceName, UINT fps) {
     if (settings.empty()) return;
     const std::wstring value = std::to_wstring(fps);
     WritePrivateProfileStringW(deviceName.c_str(), L"FPS", value.c_str(), settings.c_str());
+}
+
+bool ReadShowFpsSetting() {
+    const auto settings = SettingsFilePath();
+    return settings.empty() ||
+        GetPrivateProfileIntW(L"Display", L"ShowFPS", 1, settings.c_str()) != 0;
+}
+
+COLORREF ReadFpsColorSetting() {
+    const auto settings = SettingsFilePath();
+    const DWORD value = settings.empty()
+        ? RGB(255, 224, 72)
+        : GetPrivateProfileIntW(L"Display", L"FpsColor", RGB(255, 224, 72),
+            settings.c_str());
+    return static_cast<COLORREF>(value);
+}
+
+float ReadSceneFloatSetting(const wchar_t* key, float fallback,
+                            float minimum, float maximum) {
+    const auto settings = SettingsFilePath();
+    if (settings.empty()) return fallback;
+    wchar_t raw[64]{};
+    if (GetPrivateProfileStringW(L"Scene", key, L"", raw,
+            static_cast<DWORD>(std::size(raw)), settings.c_str()) == 0) return fallback;
+    wchar_t* end = nullptr;
+    const float parsed = std::wcstof(raw, &end);
+    if (end == raw || !std::isfinite(parsed)) return fallback;
+    return std::clamp(parsed, minimum, maximum);
+}
+
+void WriteSceneFloatSetting(const wchar_t* key, float value) {
+    const auto settings = SettingsFilePath();
+    if (settings.empty()) return;
+    std::wostringstream out;
+    out << std::fixed << std::setprecision(3) << value;
+    WritePrivateProfileStringW(L"Scene", key, out.str().c_str(), settings.c_str());
+}
+
+void WriteShowFpsSetting(bool enabled) {
+    const auto settings = SettingsFilePath();
+    if (!settings.empty()) {
+        WritePrivateProfileStringW(L"Display", L"ShowFPS",
+            enabled ? L"1" : L"0", settings.c_str());
+    }
+}
+
+void WriteFpsColorSetting(COLORREF color) {
+    const auto settings = SettingsFilePath();
+    if (!settings.empty()) {
+        WritePrivateProfileStringW(L"Display", L"FpsColor",
+            std::to_wstring(static_cast<unsigned long>(color)).c_str(), settings.c_str());
+    }
 }
 
 void LogDesktopDiagnostic(const std::wstring& message) {
