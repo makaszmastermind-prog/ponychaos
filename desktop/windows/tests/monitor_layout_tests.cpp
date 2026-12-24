@@ -71,5 +71,21 @@ int main() {
             "foreground snow must move faster than distant snow");
     Require(PonyIntegerScale(54, 90) == 2 && PonyIntegerScale(38, 90) == 2,
             "pony sprites must use integer scaling");
+    // A valid WorkerW parent must cover the entire virtual desktop in its
+    // client area, otherwise child wallpaper windows are clipped by Explorer.
+    const RECT virtualDesktop{ 0, 0, 1920, 2280 };
+    const RECT fullWorkerClient{ 0, 0, 1920, 2280 };
+    const RECT partialWorkerClient{ 0, 540, 1920, 2280 };
+    const RECT tinyWorkerClient{ 0, 0, 136, 39 };
+    Require(PonyRectContainsRect(fullWorkerClient, virtualDesktop),
+            "full-size WorkerW client area must cover the virtual desktop");
+    Require(!PonyRectContainsRect(partialWorkerClient, virtualDesktop),
+            "partially sized WorkerW must be rejected");
+    Require(!PonyRectContainsRect(tinyWorkerClient, virtualDesktop),
+            "tiny hidden WorkerW leftovers must be rejected");
+    Require(PonySameRect(tvChild, tv),
+            "upper monitor surface must match its physical monitor bounds");
+    Require(PonySameRect(laptopChild, laptop),
+            "lower monitor surface must match its physical monitor bounds");
     return 0;
 }
