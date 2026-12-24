@@ -37,22 +37,30 @@ jobs:
             throw "PonyChaosDesktop.exe was not produced by the CMake build."
           }
 
-          $asset = "app/src/main/assets/ponies/pony31.gif"
-          if (-not (Test-Path $asset)) {
-            throw "Required pony GIF was not found: $asset"
+          $background = "app/src/main/assets/backgrounds/tabun_header_bg_1920x512.png"
+          if (-not (Test-Path $background)) {
+            throw "Required Android panorama was not found: $background"
           }
 
-          $package = "Pony-Chaos-Desktop-v0.1.2-Windows-x64"
-          New-Item -ItemType Directory -Force -Path "$package/assets" | Out-Null
+          $ponyNames = @("pony31.gif", "pony2.gif", "pony10.gif", "pony20.gif", "pony25.gif", "pony30.gif", "pony5.gif")
+          $package = "Pony-Chaos-Desktop-v0.1.3-Windows-x64"
+          New-Item -ItemType Directory -Force -Path "$package/assets/ponies" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
-          Copy-Item $asset "$package/assets/pony31.gif"
+          Copy-Item $background "$package/assets/panorama.png"
+          foreach ($ponyName in $ponyNames) {
+            $ponyPath = "app/src/main/assets/ponies/$ponyName"
+            if (-not (Test-Path $ponyPath)) {
+              throw "Required pony GIF was not found: $ponyPath"
+            }
+            Copy-Item $ponyPath "$package/assets/ponies/$ponyName"
+          }
           Copy-Item "desktop/windows/README.md" "$package/README.md"
           Compress-Archive -Path "$package/*" -DestinationPath "$package.zip" -Force
 
       - name: Upload Windows ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Pony-Chaos-Desktop-v0.1.2-Windows-x64
-          path: Pony-Chaos-Desktop-v0.1.2-Windows-x64.zip
+          name: Pony-Chaos-Desktop-v0.1.3-Windows-x64
+          path: Pony-Chaos-Desktop-v0.1.3-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
