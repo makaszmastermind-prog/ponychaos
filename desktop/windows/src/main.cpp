@@ -325,6 +325,10 @@ class Renderer {
         std::wstring name;
         UINT width = 0;
         UINT height = 0;
+        UINT visibleLeft = 0;
+        UINT visibleTop = 0;
+        UINT visibleRight = 0;
+        UINT visibleBottom = 0;
         UINT durationMs = 0;
         std::vector<Frame> frames;
     };
@@ -464,6 +468,7 @@ public:
         out << L"Baseline percent: " << (size.height > 0.0f
             ? DebugBaselineY(size) * 100.0f / size.height : 0.0f) << L"% of client height\n";
         out << L"Pony scale: " << (debugPonyScale_ * 100.0f) << L"%\n";
+        out << L"Pony size policy: visible alpha bounds normalized to equal height; hoof baseline shared\n";
         out << L"Background scale: " << (debugBackgroundScale_ * 100.0f) << L"%\n";
         return out.str();
     }
@@ -675,6 +680,12 @@ private:
         if (FAILED(decoder->GetFrameCount(&count)) || count == 0) return false;
 
         sprite.name = path.filename().wstring();
+        sprite.width = 0;
+        sprite.height = 0;
+        sprite.visibleLeft = std::numeric_limits<UINT>::max();
+        sprite.visibleTop = std::numeric_limits<UINT>::max();
+        sprite.visibleRight = 0;
+        sprite.visibleBottom = 0;
         sprite.frames.clear();
         sprite.durationMs = 0;
         for (UINT i = 0; i < std::min<UINT>(count, 240); ++i) {
@@ -693,6 +704,38 @@ private:
             if (FAILED(wic_->CreateFormatConverter(converter.GetAddressOf()))) continue;
             if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
                     WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) continue;
+
+            // Inspect alpha on every animation frame and take a union of
+            // visible pixels. This removes file-specific transparent padding
+            // so all pony bodies can share the same visible height and hoof line.
+            const size_t pixelCount = static_cast<size_t>(frameWidth) * frameHeight;
+            if (frameWidth == 0 || frameHeight == 0 ||
+                pixelCount > (std::numeric_limits<UINT>::max() / 4U)) continue;
+            const UINT stride = frameWidth * 4U;
+            std::vector<BYTE> pixels(pixelCount * 4U);
+            if (FAILED(converter->CopyPixels(nullptr, stride,
+                    static_cast<UINT>(pixels.size()), pixels.data()))) continue;
+
+            UINT minX = frameWidth, minY = frameHeight, maxX = 0, maxY = 0;
+            bool hasVisiblePixel = false;
+            for (UINT y = 0; y < frameHeight; ++y) {
+                for (UINT x = 0; x < frameWidth; ++x) {
+                    const size_t alphaIndex =
+                        (static_cast<size_t>(y) * frameWidth + x) * 4U + 3U;
+                    if (pixels[alphaIndex] <= 16) continue;
+                    hasVisiblePixel = true;
+                    minX = std::min(minX, x);
+                    minY = std::min(minY, y);
+                    maxX = std::max(maxX, x + 1U);
+                    maxY = std::max(maxY, y + 1U);
+                }
+            }
+            if (hasVisiblePixel) {
+                sprite.visibleLeft = std::min(sprite.visibleLeft, minX);
+                sprite.visibleTop = std::min(sprite.visibleTop, minY);
+                sprite.visibleRight = std::max(sprite.visibleRight, maxX);
+                sprite.visibleBottom = std::max(sprite.visibleBottom, maxY);
+            }
 
             Frame item;
             if (FAILED(wic_->CreateBitmapFromSource(converter.Get(), WICBitmapCacheOnLoad,
@@ -713,6 +756,18 @@ private:
             sprite.durationMs += item.delayMs;
             sprite.frames.push_back(std::move(item));
         }
+        if (sprite.visibleLeft == std::numeric_limits<UINT>::max() ||
+            sprite.visibleRight <= sprite.visibleLeft ||
+            sprite.visibleBottom <= sprite.visibleTop) {
+            // Some GIF encoders omit transparency and mark the full canvas opaque.
+            sprite.visibleLeft = 0;
+            sprite.visibleTop = 0;
+            sprite.visibleRight = sprite.width;
+            sprite.visibleBottom = sprite.height;
+        }
+        LogDesktopDiagnostic(L"Sprite visible bounds " + sprite.name + L": " +
+            std::to_wstring(sprite.visibleRight - sprite.visibleLeft) + L"x" +
+            std::to_wstring(sprite.visibleBottom - sprite.visibleTop));
         return !sprite.frames.empty() && sprite.width > 0 && sprite.height > 0;
     }
 
@@ -886,15 +941,21 @@ private:
             const auto& sprite = sprites_[spriteIndex];
             if (sprite.frames.empty() || sprite.durationMs == 0) continue;
 
-            const float scale = scaledDesiredHeight /
-                static_cast<float>(std::max<UINT>(1U, sprite.height));
-            const int drawWidth = std::max(1, static_cast<int>(std::lround(sprite.width * scale)));
-            const int drawHeight = std::max(1, static_cast<int>(std::lround(sprite.height * scale)));
+            const UINT visibleWidth = std::max<UINT>(1U, sprite.visibleRight - sprite.visibleLeft);
+            const UINT visibleHeight = std::max<UINT>(1U, sprite.visibleBottom - sprite.visibleTop);
+            const float scale = scaledDesiredHeight / static_cast<float>(visibleHeight);
+            const float drawWidth = static_cast<float>(visibleWidth) * scale;
             const float centerX = margin + cellWidth * (static_cast<float>(i) + 0.5f);
-            const LONG left = static_cast<LONG>(std::lround(centerX - drawWidth * 0.5f));
             const D2D1_RECT_F destination = D2D1::RectF(
-                static_cast<float>(left), static_cast<float>(baseline - drawHeight),
-                static_cast<float>(left + drawWidth), static_cast<float>(baseline));
+                centerX - drawWidth * 0.5f,
+                static_cast<float>(baseline) - scaledDesiredHeight,
+                centerX + drawWidth * 0.5f,
+                static_cast<float>(baseline));
+            const D2D1_RECT_F visibleSource = D2D1::RectF(
+                static_cast<float>(sprite.visibleLeft),
+                static_cast<float>(sprite.visibleTop),
+                static_cast<float>(sprite.visibleRight),
+                static_cast<float>(sprite.visibleBottom));
 
             const UINT phaseOffset = static_cast<UINT>(
                 (i * 137U + screenNumber * 211U) % sprite.durationMs);
@@ -907,7 +968,7 @@ private:
                 cursor += frame.delayMs;
                 if (position < cursor && frame.bitmap) {
                     target_->DrawBitmap(frame.bitmap.Get(), &destination, 1.0f,
-                        D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                        D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &visibleSource);
                     break;
                 }
             }
