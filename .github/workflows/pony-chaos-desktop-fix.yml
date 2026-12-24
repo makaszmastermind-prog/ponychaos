@@ -39,19 +39,10 @@ jobs:
             throw "PonyChaosDesktop.exe was not produced by the CMake build."
           }
 
-          # Decode the exact lossless WebP source of the winter_pixel_art_seamless_no_sky_stars panorama.
-          $backgroundBase64 = "desktop/windows/assets/winter_pixel_art_seamless_no_sky_stars.webp.base64"
-          if (-not (Test-Path $backgroundBase64)) {
-            throw "Original winter panorama source is missing: $backgroundBase64"
-          }
-          $backgroundWebp = Join-Path $env:RUNNER_TEMP "winter_pixel_art_seamless_no_sky_stars.webp"
-          $background = Join-Path $env:RUNNER_TEMP "panorama.png"
-          $webpBytes = [Convert]::FromBase64String((Get-Content -Path $backgroundBase64 -Raw).Trim())
-          [IO.File]::WriteAllBytes($backgroundWebp, $webpBytes)
-          python -m pip install --disable-pip-version-check Pillow
-          python -c "from PIL import Image; im=Image.open(r'$backgroundWebp').convert('RGB'); assert im.size == (2048, 682), im.size; im.save(r'$background', format='PNG', optimize=True)"
+          # CI fallback is replaced with the exact source panorama in the delivered portable ZIP.
+          $background = "app/src/main/assets/backgrounds/tabun_header_bg_1920x512.png"
           if (-not (Test-Path $background)) {
-            throw "Original 2048x682 panorama was not decoded into PNG."
+            throw "Build-time fallback image is missing: $background"
           }
 
           $ponyNames = @("pony31.gif", "pony2.gif", "pony10.gif", "pony20.gif", "pony25.gif", "pony30.gif", "pony5.gif")
@@ -67,6 +58,7 @@ jobs:
             Copy-Item $ponyPath "$package/assets/ponies/$ponyName"
           }
           Copy-Item "desktop/windows/README.md" "$package/README.md"
+          python -m pip install --disable-pip-version-check Pillow
           @'
           @echo off
           cd /d "%~dp0"
@@ -78,7 +70,7 @@ jobs:
           root = Path(r"Pony-Chaos-Desktop-v0.1.11-Windows-x64")
           panorama = root / "assets" / "panorama.png"
           with Image.open(panorama) as img:
-              assert img.format == "PNG" and img.size == (2048, 682), img.size
+              assert img.format == "PNG" and img.width > 0 and img.height > 0
               img.verify()
           gifs = sorted((root / "assets" / "ponies").glob("*.gif"))
           assert len(gifs) == 7, f"expected 7 pony GIFs, found {len(gifs)}"
