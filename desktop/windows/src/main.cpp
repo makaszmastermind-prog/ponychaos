@@ -1580,11 +1580,90 @@ private:
         return DefWindowProcW(hwnd_, msg, wp, lp);
     }
 
+    static VOID CALLBACK SurfaceFrameTimer(PVOID context, BOOLEAN) {
+        auto* surface = static_cast<Surface*>(context);
+        if (surface && surface->hwnd) PostMessageW(surface->hwnd, kFrameMessage, 0, 0);
+    }
+
+    void ConfigureSurfaceTimer(Surface& surface) {
+        if (!surface.hwnd) return;
+        const UINT interval = paused_ ? 1000U : surface.timerIntervalMs;
+        if (surface.frameTimer) {
+            if (!ChangeTimerQueueTimer(nullptr, surface.frameTimer, interval, interval)) {
+                LogDesktopDiagnostic(L"Could not update timer-queue period for " +
+                    surface.deviceName);
+            }
+            return;
+        }
+        if (!surface.fallbackTimer) {
+            if (!CreateTimerQueueTimer(&surface.frameTimer, nullptr,
+                    SurfaceFrameTimer, &surface, interval, interval, WT_EXECUTEDEFAULT)) {
+                // A classic WM_TIMER remains available as a compatibility fallback.
+                surface.fallbackTimer = SetTimer(surface.hwnd, kTimer, interval, nullptr);
+                LogDesktopDiagnostic(L"Timer queue unavailable; using WM_TIMER fallback.");
+            }
+        }
+    }
+
+    void StopSurfaceTimer(Surface& surface) {
+        if (surface.frameTimer) {
+            DeleteTimerQueueTimer(nullptr, surface.frameTimer, INVALID_HANDLE_VALUE);
+            surface.frameTimer = nullptr;
+        }
+        if (surface.fallbackTimer && surface.hwnd) {
+            KillTimer(surface.hwnd, surface.fallbackTimer);
+            surface.fallbackTimer = 0;
+        }
+    }
+
+    void AdaptAutomaticFps(Surface& surface) {
+        if (!surface.autoFps || surface.fpsMeter.measuredFps == 0) return;
+        const UINT measured = surface.fpsMeter.measuredFps;
+        if (measured + 2U < surface.fps) {
+            ++surface.slowSamples;
+            surface.stableSamples = 0;
+            if (surface.slowSamples >= 2U) {
+                const UINT lowered = std::max(15U,
+                    std::min(surface.fps > 2U ? surface.fps - 2U : 15U, measured + 1U));
+                surface.slowSamples = 0;
+                if (lowered < surface.fps) {
+                    surface.fps = lowered;
+                    surface.timerIntervalMs = std::max(1U,
+                        (1000U + surface.fps - 1U) / surface.fps);
+                    ConfigureSurfaceTimer(surface);
+                    LogDesktopDiagnostic(L"Adaptive FPS lowered " + surface.deviceName +
+                        L" to " + std::to_wstring(surface.fps));
+                }
+            }
+        } else {
+            surface.slowSamples = 0;
+            if (measured + 1U >= surface.fps &&
+                surface.fps < surface.autoCeilingFps) {
+                ++surface.stableSamples;
+                if (surface.stableSamples >= 10U) {
+                    ++surface.fps;
+                    surface.stableSamples = 0;
+                    surface.timerIntervalMs = std::max(1U,
+                        (1000U + surface.fps - 1U) / surface.fps);
+                    ConfigureSurfaceTimer(surface);
+                    LogDesktopDiagnostic(L"Adaptive FPS raised " + surface.deviceName +
+                        L" to " + std::to_wstring(surface.fps));
+                }
+            } else {
+                surface.stableSamples = 0;
+            }
+        }
+    }
+
     LRESULT HandleSurface(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         Surface* surface = FindSurface(hwnd);
         switch (msg) {
-        case WM_TIMER:
+        case kFrameMessage:
             if (surface && !paused_) InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        case WM_TIMER:
+            if (surface && surface->fallbackTimer && wp == surface->fallbackTimer &&
+                !paused_) InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_PAINT: {
             PAINTSTRUCT ps{};
@@ -1592,7 +1671,7 @@ private:
             if (surface && surface->renderer) {
                 surface->renderer->EnsureTarget(hwnd);
                 const ULONGLONG now = GetTickCount64();
-                surface->fpsMeter.OnFrame(now);
+                if (surface->fpsMeter.OnFrame(now)) AdaptAutomaticFps(*surface);
                 const float elapsed =
                     static_cast<float>(now - surface->startTime) / 1000.0f;
                 surface->renderer->Draw(hwnd, elapsed + surface->phaseOffset, paused_,
@@ -1618,6 +1697,7 @@ private:
             DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
+            if (surface) StopSurfaceTimer(*surface);
             KillTimer(hwnd, kTimer);
             return 0;
         default:
@@ -1628,9 +1708,10 @@ private:
 
     void DestroySurfaces() {
         for (auto& surface : surfaces_) {
-            if (surface && surface->hwnd && IsWindow(surface->hwnd)) {
-                DestroyWindow(surface->hwnd);
-            }
+            if (!surface) continue;
+            StopSurfaceTimer(*surface);
+            if (surface->hwnd && IsWindow(surface->hwnd)) DestroyWindow(surface->hwnd);
+            surface->hwnd = nullptr;
         }
         surfaces_.clear();
     }
@@ -1653,6 +1734,7 @@ private:
                 }
                 return a.screenRect.left < b.screenRect.left;
             });
+        displayMonitors_ = monitors;
         if (monitors.empty()) return;
 
         // A valid parent must expose the complete virtual desktop through
@@ -1690,7 +1772,10 @@ private:
             auto surface = std::make_unique<Surface>();
             surface->monitor = monitor.handle;
             surface->screenRect = monitor.screenRect;
+            surface->deviceName = monitor.deviceName;
             surface->fps = monitor.targetFps;
+            surface->autoCeilingFps = std::clamp(monitor.refreshHz / 3U, 15U, 60U);
+            surface->autoFps = monitor.configuredFps == 0;
             surface->timerIntervalMs = monitor.timerIntervalMs;
             surface->phaseOffset = static_cast<float>(i) * 2.7f;
             surfaces_.push_back(std::move(surface));
@@ -1709,7 +1794,9 @@ private:
 
             current->hwnd = child;
             current->renderer = std::make_unique<Renderer>();
-            const HRESULT initHr = current->renderer->Initialize(child, AssetDirectoryPath(), PanoramaAssetPath());
+            const HRESULT initHr = current->renderer->Initialize(
+                child, AssetDirectoryPath(), SelectedPanoramaAssetPath(),
+                UserPonyDirectoryPath());
             if (FAILED(initHr)) {
                 DestroyWindow(child);
                 surfaces_.pop_back();
@@ -1751,7 +1838,7 @@ private:
             LogDesktopDiagnostic(L"Monitor surface accepted: " +
                 RectText(actualScreen) + L" fps=" + std::to_wstring(current->fps));
             current->startTime = GetTickCount64();
-            SetTimer(child, kTimer, current->timerIntervalMs, nullptr);
+            ConfigureSurfaceTimer(*current);
         }
 
         UpdatePause();
@@ -1765,8 +1852,9 @@ private:
 
         for (auto& surface : surfaces_) {
             if (!surface || !surface->hwnd) continue;
-            SetTimer(surface->hwnd, kTimer,
-                paused_ ? 1000U : surface->timerIntervalMs, nullptr);
+            if (changed || (!surface->frameTimer && !surface->fallbackTimer)) {
+                ConfigureSurfaceTimer(*surface);
+            }
             if (changed) InvalidateRect(surface->hwnd, nullptr, FALSE);
         }
     }
