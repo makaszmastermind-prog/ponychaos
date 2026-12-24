@@ -6,6 +6,7 @@ on:
       - "desktop/windows-live-wallpaper"
       - "desktop/windows-live-wallpaper-0.1.12"
       - "desktop/windows-live-wallpaper-0.1.12-debug"
+      - "desktop/windows-live-wallpaper-0.1.12-fps-monitor"
     paths:
       - "desktop/windows/**"
       - ".github/workflows/pony-chaos-desktop-fix.yml"
