@@ -37,13 +37,13 @@ jobs:
             throw "PonyChaosDesktop.exe was not produced by the CMake build."
           }
 
-          $background = "app/src/main/assets/backgrounds/tabun_header_bg_1920x512.png"
+          $background = "desktop/windows/assets/panorama.png"
           if (-not (Test-Path $background)) {
-            throw "Required Android panorama was not found: $background"
+            throw "Required user-supplied winter panorama was not found: $background"
           }
 
           $ponyNames = @("pony31.gif", "pony2.gif", "pony10.gif", "pony20.gif", "pony25.gif", "pony30.gif", "pony5.gif")
-          $package = "Pony-Chaos-Desktop-v0.1.4-Windows-x64"
+          $package = "Pony-Chaos-Desktop-v0.1.5-Windows-x64"
           New-Item -ItemType Directory -Force -Path "$package/assets/ponies" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
           Copy-Item $background "$package/assets/panorama.png"
@@ -60,7 +60,7 @@ jobs:
       - name: Upload Windows ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Pony-Chaos-Desktop-v0.1.4-Windows-x64
-          path: Pony-Chaos-Desktop-v0.1.4-Windows-x64.zip
+          name: Pony-Chaos-Desktop-v0.1.5-Windows-x64
+          path: Pony-Chaos-Desktop-v0.1.5-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
