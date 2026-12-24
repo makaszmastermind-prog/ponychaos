@@ -74,6 +74,9 @@ constexpr int kSettingsPonyUp = 3014;
 constexpr int kSettingsLineUp = 3015;
 constexpr int kSettingsLineDown = 3016;
 constexpr int kSettingsSceneReset = 3017;
+constexpr int kSettingsSnow = 3018;
+constexpr int kSettingsPonyCount = 3019;
+constexpr int kSettingsPonyTimer = 3020;
 constexpr UINT kFpsNotConfigured = std::numeric_limits<UINT>::max();
 constexpr int kDebugEditY = 2101;
 constexpr int kDebugUp = 2102;
@@ -277,6 +280,31 @@ void WriteShowFpsSetting(bool enabled) {
         WritePrivateProfileStringW(L"Display", L"ShowFPS",
             enabled ? L"1" : L"0", settings.c_str());
     }
+}
+
+int ReadSceneIntSetting(const wchar_t* key, int fallback, int minimum, int maximum) {
+    const auto settings = SettingsFilePath();
+    if (settings.empty()) return fallback;
+    return std::clamp(static_cast<int>(GetPrivateProfileIntW(
+        L"Scene", key, fallback, settings.c_str())), minimum, maximum);
+}
+
+void WriteSceneIntSetting(const wchar_t* key, int value) {
+    const auto settings = SettingsFilePath();
+    if (!settings.empty()) WritePrivateProfileStringW(
+        L"Scene", key, std::to_wstring(value).c_str(), settings.c_str());
+}
+
+bool ReadSnowEnabledSetting() {
+    const auto settings = SettingsFilePath();
+    return settings.empty() ||
+        GetPrivateProfileIntW(L"Scene", L"SnowEnabled", 1, settings.c_str()) != 0;
+}
+
+void WriteSnowEnabledSetting(bool enabled) {
+    const auto settings = SettingsFilePath();
+    if (!settings.empty()) WritePrivateProfileStringW(
+        L"Scene", L"SnowEnabled", enabled ? L"1" : L"0", settings.c_str());
 }
 
 void WriteFpsColorSetting(COLORREF color) {
@@ -695,7 +723,7 @@ public:
         const D2D1_SIZE_F sceneSize = target_->GetSize();
         DrawSky(sceneSize, seconds);
         DrawPanorama(sceneSize, seconds);
-        DrawFallingSnow(sceneSize, seconds);
+        if (ReadSnowEnabledSetting()) DrawFallingSnow(sceneSize, seconds);
         DrawPonies(sceneSize, seconds, screenNumber);
         DrawFooter(sceneSize, paused, screenNumber, screenCount, targetFps, measuredFps);
         if (debugOverlay) DrawDebugOverlay(sceneSize);
@@ -1151,13 +1179,27 @@ private:
         const float slotWidth = std::clamp(scaledDesiredHeight * 2.0f, 100.0f, 420.0f);
         const float margin = std::clamp(std::min(s.width, s.height) * 0.015f, 6.0f, 14.0f);
         const float availableWidth = std::max(1.0f, s.width - margin * 2.0f);
-        const unsigned int count = std::clamp(
-            static_cast<unsigned int>(std::floor(availableWidth / slotWidth)), 1U, 24U);
+        const int configuredCount = ReadSceneIntSetting(L"PonyCount", 0, 0, 24);
+        const unsigned int count = configuredCount == 0
+            ? std::clamp(static_cast<unsigned int>(std::floor(availableWidth / slotWidth)), 1U, 24U)
+            : static_cast<unsigned int>(configuredCount);
         const float cellWidth = availableWidth / static_cast<float>(count);
+        const unsigned int switchSeconds = static_cast<unsigned int>(
+            ReadSceneIntSetting(L"PonySwitchSeconds", 45, 5, 3600));
+        const unsigned int switchPeriod = std::max(1U, switchSeconds);
         const LONG baseline = static_cast<LONG>(std::lround(groundY));
 
         for (unsigned int i = 0; i < count; ++i) {
-            const size_t spriteIndex = (i * 3U + screenNumber * 2U) % sprites_.size();
+            // Each pony gets its own staggered change timer. A small integer
+            // hash makes the next selection deterministic, random-looking and
+            // allocation-free; different monitors and slots do not synchronize.
+            const unsigned int period = static_cast<unsigned int>(
+                std::max(0.0, std::floor(seconds / switchPeriod)));
+            unsigned int seed = period * 747796405U +
+                (i + 1U) * 2891336453U + screenNumber * 277803737U;
+            seed = (seed ^ (seed >> 16U)) * 2246822519U;
+            seed ^= seed >> 13U;
+            const size_t spriteIndex = static_cast<size_t>(seed) % sprites_.size();
             const auto& sprite = sprites_[spriteIndex];
             if (sprite.frames.empty() || sprite.durationMs == 0) continue;
 
@@ -1210,11 +1252,6 @@ private:
     void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int screenNumber,
                     unsigned int screenCount, unsigned int targetFps,
                     unsigned int measuredFps) {
-        if (titleFormat_) {
-            const auto title=D2D1::RectF(0,s.height*.055f,s.width,s.height*.055f+42);
-            brush_->SetColor(C(238,244,255,230));
-            target_->DrawText(L"PONY CHAOS",10,titleFormat_.Get(),title,brush_.Get());
-        }
         if (captionFormat_) {
             const std::wstring screenLabel = L"ЭКРАН " +
                 std::to_wstring(screenNumber) + L"/" + std::to_wstring(screenCount);
