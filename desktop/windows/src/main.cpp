@@ -143,6 +143,10 @@ std::filesystem::path AssetDirectoryPath() {
 std::filesystem::path PanoramaAssetPath() {
     return AssetDirectoryPath() / L"panorama.png";
 }
+
+std::filesystem::path PonyLibraryDirectoryPath() {
+    return AssetDirectoryPath() / L"pony-library";
+}
 std::filesystem::path UserDataDirectoryPath() {
     wchar_t documents[MAX_PATH]{};
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL | CSIDL_FLAG_CREATE,
@@ -2293,6 +2297,9 @@ private:
         dialog.lpstrFile = buffer.data();
         dialog.nMaxFile = static_cast<DWORD>(buffer.size());
         dialog.lpstrTitle = L"Добавить одну или несколько GIF-анимаций пони";
+        const auto libraryDirectory = PonyLibraryDirectoryPath();
+        dialog.lpstrInitialDir = std::filesystem::exists(libraryDirectory)
+            ? libraryDirectory.c_str() : UserPonyDirectoryPath().c_str();
         dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
             OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_NOCHANGEDIR;
         if (!GetOpenFileNameW(&dialog)) return;
@@ -2309,6 +2316,13 @@ private:
                 sources.push_back(folder / filename);
                 cursor += filename.size() + 1;
             }
+        }
+
+        if (sources.size() > 24U) {
+            MessageBoxW(settingsHwnd_,
+                L"За один раз выбери не более 24 GIF. Встроенная библиотека содержит все 165 пони; можно импортировать нужные наборы постепенно.",
+                kAppName, MB_OK | MB_ICONINFORMATION);
+            return;
         }
 
         const auto folder = UserPonyDirectoryPath();
@@ -2328,7 +2342,7 @@ private:
         }
         if (copied > 0) AttachToDesktop();
         const std::wstring message = L"Добавлено GIF-файлов: " + std::to_wstring(copied) +
-            L". Пользовательские пони сохранены в LocalAppData\\PonyChaos\\ponies.";
+            L". Активные пони сохранены в Документы\\Pony Chaos\\Ponies.";
         MessageBoxW(settingsHwnd_, message.c_str(), kAppName, MB_OK | MB_ICONINFORMATION);
     }
 
@@ -2336,6 +2350,81 @@ private:
         const auto folder = UserDataDirectoryPath();
         if (folder.empty()) return;
         ShellExecuteW(settingsHwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void OpenFolder(const std::filesystem::path& folder) {
+        if (folder.empty()) return;
+        std::error_code ec;
+        std::filesystem::create_directories(folder, ec);
+        ShellExecuteW(settingsHwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void OpenUserPonyFolder() { OpenFolder(UserPonyDirectoryPath()); }
+    void OpenUserBackgroundFolder() { OpenFolder(UserBackgroundDirectoryPath()); }
+    void OpenPonyLibraryFolder() {
+        const auto folder = PonyLibraryDirectoryPath();
+        if (!std::filesystem::exists(folder)) {
+            MessageBoxW(settingsHwnd_, L"Встроенная библиотека пони не найдена в папке программы.",
+                kAppName, MB_OK | MB_ICONWARNING);
+            return;
+        }
+        ShellExecuteW(settingsHwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void UpdateSceneSettingsLabels() {
+        if (sceneBackgroundValue_) {
+            const int value = static_cast<int>(std::lround(
+                ReadSceneFloatSetting(L"BackgroundScale", 1.0f, 0.5f, 3.0f) * 100.0f));
+            SetWindowTextW(sceneBackgroundValue_, (std::to_wstring(value) + L"%").c_str());
+        }
+        if (scenePonyValue_) {
+            const int value = static_cast<int>(std::lround(
+                ReadSceneFloatSetting(L"PonyScale", 1.0f, 0.35f, 3.0f) * 100.0f));
+            SetWindowTextW(scenePonyValue_, (std::to_wstring(value) + L"%").c_str());
+        }
+        if (sceneLineValue_) {
+            const int value = static_cast<int>(std::lround(
+                ReadSceneFloatSetting(L"GroundOffset", 0.0f, -682.0f, 682.0f)));
+            SetWindowTextW(sceneLineValue_,
+                (std::to_wstring(value) + L" px").c_str());
+        }
+    }
+
+    void AdjustSceneSetting(const wchar_t* key, float delta,
+                            float fallback, float minimum, float maximum) {
+        const float current = ReadSceneFloatSetting(key, fallback, minimum, maximum);
+        WriteSceneFloatSetting(key, std::clamp(current + delta, minimum, maximum));
+        UpdateSceneSettingsLabels();
+        AttachToDesktop();
+    }
+
+    void ResetSceneSettings() {
+        WriteSceneFloatSetting(L"BackgroundScale", 1.0f);
+        WriteSceneFloatSetting(L"PonyScale", 1.0f);
+        WriteSceneFloatSetting(L"GroundOffset", 0.0f);
+        UpdateSceneSettingsLabels();
+        AttachToDesktop();
+    }
+
+    void ChooseFpsColor() {
+        static COLORREF customColors[16]{};
+        CHOOSECOLORW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = settingsHwnd_;
+        dialog.rgbResult = ReadFpsColorSetting();
+        dialog.lpCustColors = customColors;
+        dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
+        if (!ChooseColorW(&dialog)) return;
+        WriteFpsColorSetting(dialog.rgbResult);
+        AttachToDesktop();
+        if (fpsColorButton_) SetWindowTextW(fpsColorButton_, L"Цвет счётчика изменён");
+    }
+
+    void SaveShowFpsPreference() {
+        const bool enabled = showFpsCheckbox_ &&
+            SendMessageW(showFpsCheckbox_, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        WriteShowFpsSetting(enabled);
+        AttachToDesktop();
     }
 
     LRESULT HandleSettings(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -2349,6 +2438,9 @@ private:
             case kSettingsApply:
                 ApplyMonitorSettings();
                 return 0;
+            case kSettingsShowFps:
+                SaveShowFpsPreference();
+                return 0;
             case kSettingsBackground:
                 ChooseCustomBackground();
                 return 0;
@@ -2357,6 +2449,39 @@ private:
                 return 0;
             case kSettingsOpenData:
                 OpenUserDataFolder();
+                return 0;
+            case kSettingsOpenPonies:
+                OpenUserPonyFolder();
+                return 0;
+            case kSettingsOpenBackgrounds:
+                OpenUserBackgroundFolder();
+                return 0;
+            case kSettingsOpenLibrary:
+                OpenPonyLibraryFolder();
+                return 0;
+            case kSettingsFpsColor:
+                ChooseFpsColor();
+                return 0;
+            case kSettingsBgDown:
+                AdjustSceneSetting(L"BackgroundScale", -0.05f, 1.0f, 0.5f, 3.0f);
+                return 0;
+            case kSettingsBgUp:
+                AdjustSceneSetting(L"BackgroundScale", 0.05f, 1.0f, 0.5f, 3.0f);
+                return 0;
+            case kSettingsPonyDown:
+                AdjustSceneSetting(L"PonyScale", -0.05f, 1.0f, 0.35f, 3.0f);
+                return 0;
+            case kSettingsPonyUp:
+                AdjustSceneSetting(L"PonyScale", 0.05f, 1.0f, 0.35f, 3.0f);
+                return 0;
+            case kSettingsLineUp:
+                AdjustSceneSetting(L"GroundOffset", -1.0f, 0.0f, -682.0f, 682.0f);
+                return 0;
+            case kSettingsLineDown:
+                AdjustSceneSetting(L"GroundOffset", 1.0f, 0.0f, -682.0f, 682.0f);
+                return 0;
+            case kSettingsSceneReset:
+                ResetSceneSettings();
                 return 0;
             case kSettingsClose:
                 DestroyWindow(settingsHwnd_);
@@ -2371,6 +2496,11 @@ private:
         case WM_DESTROY:
             if (settingsHwnd_ == hwnd) settingsHwnd_ = nullptr;
             fpsComboBoxes_.clear();
+            showFpsCheckbox_ = nullptr;
+            fpsColorButton_ = nullptr;
+            sceneBackgroundValue_ = nullptr;
+            scenePonyValue_ = nullptr;
+            sceneLineValue_ = nullptr;
             return 0;
         default:
             break;
@@ -2422,6 +2552,11 @@ private:
     HWND debugScaleEdit_ = nullptr;
     HWND debugBackgroundEdit_ = nullptr;
     HWND debugCopyButton_ = nullptr;
+    HWND showFpsCheckbox_ = nullptr;
+    HWND fpsColorButton_ = nullptr;
+    HWND sceneBackgroundValue_ = nullptr;
+    HWND scenePonyValue_ = nullptr;
+    HWND sceneLineValue_ = nullptr;
     bool userPaused_ = false;
     bool systemPaused_ = false;
     bool paused_ = false;
