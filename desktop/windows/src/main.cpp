@@ -1945,7 +1945,7 @@ private:
                 0, left, y, 470, 22);
 
             HWND combo = CreateSettingsControl(L"COMBOBOX", L"",
-                CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+                CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP | ES_AUTOHSCROLL,
                 3100 + static_cast<int>(i), left, y + 24, 230, 250);
             UINT selectedFps = monitor.configuredFps;
             int selectedIndex = 0;
@@ -2017,16 +2017,36 @@ private:
     }
 
     void ApplyMonitorSettings() {
+        std::vector<std::pair<std::wstring, UINT>> pending;
         for (size_t i = 0; i < displayMonitors_.size() && i < fpsComboBoxes_.size(); ++i) {
             const HWND combo = fpsComboBoxes_[i];
             const LRESULT selected = SendMessageW(combo, CB_GETCURSEL, 0, 0);
-            if (selected == CB_ERR) continue;
-            const UINT fps = static_cast<UINT>(SendMessageW(combo, CB_GETITEMDATA,
-                static_cast<WPARAM>(selected), 0));
-            WriteDisplayFpsSetting(displayMonitors_[i].deviceName, fps);
+            UINT fps = 0;
+            if (selected != CB_ERR) {
+                fps = static_cast<UINT>(SendMessageW(combo, CB_GETITEMDATA,
+                    static_cast<WPARAM>(selected), 0));
+            } else {
+                wchar_t text[64]{};
+                GetWindowTextW(combo, text, static_cast<int>(std::size(text)));
+                wchar_t* end = nullptr;
+                const unsigned long entered = std::wcstoul(text, &end, 10);
+                if (end == text || (end && *end != L'\\0') ||
+                    entered < 15UL || entered > 240UL) {
+                    MessageBoxW(settingsHwnd_,
+                        L"Для ручного лимита введи число от 15 до 240 FPS или выбери «Авто».",
+                        kAppName, MB_OK | MB_ICONWARNING);
+                    return;
+                }
+                fps = static_cast<UINT>(entered);
+            }
+            pending.emplace_back(displayMonitors_[i].deviceName, fps);
+        }
+        for (const auto& entry : pending) {
+            WriteDisplayFpsSetting(entry.first, entry.second);
         }
         AttachToDesktop();
-        MessageBoxW(settingsHwnd_, L"Индивидуальные ограничения FPS сохранены.",
+        MessageBoxW(settingsHwnd_,
+            L"Ограничения FPS сохранены отдельно для каждого монитора.",
             kAppName, MB_OK | MB_ICONINFORMATION);
     }
 
