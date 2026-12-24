@@ -431,7 +431,8 @@ class Renderer {
 
 public:
     HRESULT Initialize(HWND hwnd, const std::filesystem::path& assetDirectory,
-                       const std::filesystem::path& panoramaPath) {
+                       const std::filesystem::path& panoramaPath,
+                       const std::filesystem::path& userPonyDirectory = {}) {
         HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
                                        factory_.GetAddressOf());
         if (FAILED(hr)) return hr;
@@ -469,8 +470,11 @@ public:
         LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
         LoadPanorama(panoramaPath);
         const auto ponyDirectory = assetDirectory / L"ponies";
-        LogDesktopDiagnostic(L"Pony assets path: " + ponyDirectory.wstring());
-        LoadPonies(ponyDirectory);
+        LogDesktopDiagnostic(L"Bundled pony assets path: " + ponyDirectory.wstring());
+        const std::array<std::filesystem::path, 2> ponyDirectories{
+            ponyDirectory, userPonyDirectory
+        };
+        LoadPonies(ponyDirectories);
         LogDesktopDiagnostic(L"Loaded pony GIFs: " + std::to_wstring(sprites_.size()));
         return CreateTarget(hwnd);
     }
@@ -733,28 +737,42 @@ private:
             L"x" + std::to_wstring(panoramaHeight_));
     }
 
-    void LoadPonies(const std::filesystem::path& directory) {
+    void LoadPonies(const std::array<std::filesystem::path, 2>& directories) {
         sprites_.clear();
-        if (!wic_ || !std::filesystem::exists(directory)) {
-            LogDesktopDiagnostic(L"Pony GIF directory is missing or WIC is unavailable.");
+        if (!wic_) {
+            LogDesktopDiagnostic(L"WIC unavailable; pony GIFs cannot be loaded.");
             return;
         }
 
         std::vector<std::filesystem::path> files;
-        std::error_code ec;
-        for (std::filesystem::directory_iterator it(directory, ec), end;
-             !ec && it != end; it.increment(ec)) {
-            if (!it->is_regular_file(ec)) continue;
-            if (it->path().extension() == L".gif" || it->path().extension() == L".GIF") {
-                files.push_back(it->path());
+        std::set<std::wstring> seenNames;
+        size_t missingDirectories = 0;
+        for (const auto& directory : directories) {
+            if (directory.empty()) continue;
+            std::error_code ec;
+            if (!std::filesystem::exists(directory, ec)) {
+                ++missingDirectories;
+                continue;
+            }
+            for (std::filesystem::directory_iterator it(directory, ec), end;
+                 !ec && it != end; it.increment(ec)) {
+                if (!it->is_regular_file(ec)) continue;
+                std::wstring extension = it->path().extension().wstring();
+                std::transform(extension.begin(), extension.end(), extension.begin(),
+                    [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+                if (extension != L".gif") continue;
+                const std::wstring identity = it->path().filename().wstring();
+                if (seenNames.insert(identity).second) files.push_back(it->path());
             }
         }
         std::sort(files.begin(), files.end());
 
-        // Limit loaded sprite sheets to keep per-monitor memory bounded.
+        // Keep a bounded number of GIFs per display render target. User-added
+        // GIFs are loaded beside the built-ins without editing the install folder.
+        constexpr size_t kMaxPonyAnimations = 24;
         size_t failedFiles = 0;
         for (const auto& file : files) {
-            if (sprites_.size() >= 12) break;
+            if (sprites_.size() >= kMaxPonyAnimations) break;
             SpriteAnimation sprite;
             if (LoadGif(file, sprite)) {
                 sprites_.push_back(std::move(sprite));
@@ -765,7 +783,8 @@ private:
         }
         LogDesktopDiagnostic(L"Pony GIF scan: " + std::to_wstring(files.size()) +
             L" files, " + std::to_wstring(sprites_.size()) + L" loaded, " +
-            std::to_wstring(failedFiles) + L" failed.");
+            std::to_wstring(failedFiles) + L" failed; missing directories=" +
+            std::to_wstring(missingDirectories) + L".");
     }
 
     bool LoadGif(const std::filesystem::path& path, SpriteAnimation& sprite) {
