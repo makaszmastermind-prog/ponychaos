@@ -19,6 +19,8 @@
 #include <propvarutil.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cwctype>
 #include <array>
 #include <cmath>
 #include <cwchar>
@@ -977,7 +979,7 @@ private:
         if (s.width <= 0.0f || s.height <= 0.0f) return;
 
         // Deterministic flakes avoid per-frame allocations and random-number work.
-        constexpr unsigned int flakes = 88;
+        constexpr unsigned int flakes = 56;
         const float time = std::max(0.0f, seconds);
         for (unsigned int i = 0; i < flakes; ++i) {
             const float seed = static_cast<float>(i);
@@ -1169,6 +1171,7 @@ class App {
         UINT fps = 30; // current per-monitor frame cap
         UINT autoCeilingFps = 30;
         UINT timerIntervalMs = 33;
+        std::atomic_bool frameMessagePending{ false };
         bool autoFps = true;
         UINT slowSamples = 0;
         UINT stableSamples = 0;
@@ -1450,7 +1453,7 @@ private:
         // Auto starts conservatively at one third of the monitor refresh rate.
         // If the render thread cannot keep up, it lowers this monitor's cap
         // independently; manual values remain untouched.
-        const UINT automaticCap = std::clamp(item.refreshHz / 3U, 15U, 60U);
+        const UINT automaticCap = std::clamp(item.refreshHz / 3U, 30U, 60U);
         item.targetFps = item.configuredFps == 0
             ? automaticCap : item.configuredFps;
         item.timerIntervalMs = std::max(1U, (1000U + item.targetFps - 1U) / item.targetFps);
@@ -1584,7 +1587,12 @@ private:
 
     static VOID CALLBACK SurfaceFrameTimer(PVOID context, BOOLEAN) {
         auto* surface = static_cast<Surface*>(context);
-        if (surface && surface->hwnd) PostMessageW(surface->hwnd, kFrameMessage, 0, 0);
+        if (!surface || !surface->hwnd) return;
+        if (!surface->frameMessagePending.exchange(true, std::memory_order_acq_rel)) {
+            if (!PostMessageW(surface->hwnd, kFrameMessage, 0, 0)) {
+                surface->frameMessagePending.store(false, std::memory_order_release);
+            }
+        }
     }
 
     void ConfigureSurfaceTimer(Surface& surface) {
@@ -1661,6 +1669,7 @@ private:
         Surface* surface = FindSurface(hwnd);
         switch (msg) {
         case kFrameMessage:
+            if (surface) surface->frameMessagePending.store(false, std::memory_order_release);
             if (surface && !paused_) InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_TIMER:
@@ -1776,7 +1785,7 @@ private:
             surface->screenRect = monitor.screenRect;
             surface->deviceName = monitor.deviceName;
             surface->fps = monitor.targetFps;
-            surface->autoCeilingFps = std::clamp(monitor.refreshHz / 3U, 15U, 60U);
+            surface->autoCeilingFps = std::clamp(monitor.refreshHz / 3U, 30U, 60U);
             surface->autoFps = monitor.configuredFps == 0;
             surface->timerIntervalMs = monitor.timerIntervalMs;
             surface->phaseOffset = static_cast<float>(i) * 2.7f;
