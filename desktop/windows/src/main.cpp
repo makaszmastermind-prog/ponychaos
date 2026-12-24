@@ -524,7 +524,7 @@ private:
     float SnowLineY(D2D1_SIZE_F s) const {
         const float artHeight = PanoramaHeight(s);
         if (artHeight <= 0.0f) return s.height * 0.92f;
-        return s.height - artHeight * (1.0f - 0.907f);
+        return s.height - artHeight * (1.0f - 0.80f);
     }
 
     void DrawPanorama(D2D1_SIZE_F s, float seconds) {
