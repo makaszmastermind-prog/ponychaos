@@ -40,7 +40,7 @@
         pony2.gif
         ...
 
-GitHub Actions декодирует исходный lossless WebP-файл панорамы `winter_pixel_art_seamless_no_sky_stars.webp.base64` в PNG 2048×682 и автоматически формирует ZIP с программой, панорамой и GIF-ресурсами.
+GitHub Actions компилирует EXE, запускает тесты геометрии мониторов и проверяет декодирование PNG/GIF внутри portable ZIP. При подготовке выпуска ZIP штатная панорама заменяется на исходную `winter_pixel_art_seamless_no_sky_stars` в полном разрешении 2048×682.
 
 ## Управление
 
@@ -50,7 +50,7 @@ GitHub Actions декодирует исходный lossless WebP-файл па
 - Переключатель автозапуска добавляет или удаляет запись в пользовательском разделе автозапуска реестра.
 - Параметр --preview открывает обычное окно предпросмотра.
 
-В исходниках панорама хранится в `desktop/windows/assets/winter_pixel_art_seamless_no_sky_stars.webp.base64`; workflow декодирует её в PNG `assets/panorama.png` внутри portable-папки. Рядом находятся GIF-файлы в `assets/ponies/`.
+В portable-папке панорама находится в `assets/panorama.png`, а GIF-файлы — в `assets/ponies/`. В сборочном сценарии CI сейчас остаётся тестовый фон-запасной вариант; релизный portable ZIP получает исходную пользовательскую панораму при финальной упаковке.
 
 ## Ограничения первой сборки
 
