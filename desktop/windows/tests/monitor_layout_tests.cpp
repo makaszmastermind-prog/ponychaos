@@ -1,4 +1,5 @@
 #include "monitor_layout.h"
+#include "scene_motion.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -56,5 +57,19 @@ int main() {
             "side-by-side monitor rectangles must not overlap");
 
     std::cout << "Monitor layout tests passed: vertical stack, parent offset, side-by-side.\n";
+    // Android-style scene motion: panorama travels right, foreground snow
+    // moves faster than distant snow, and bitmap enlargement remains integral.
+    const float offsetOneSecond = PonyPositiveLoopOffset(1.0f, 64.0f, 4000.0f);
+    const float offsetTwoSeconds = PonyPositiveLoopOffset(2.0f, 64.0f, 4000.0f);
+    Require(offsetOneSecond == 64.0f && offsetTwoSeconds == 128.0f,
+            "panorama offset must increase to the right");
+    const float wrappedOffset = PonyPositiveLoopOffset(63.0f, 64.0f, 4000.0f);
+    Require(wrappedOffset >= 0.0f && wrappedOffset < 4000.0f,
+            "panorama offset must wrap inside the mirrored pair");
+    Require(PonySnowTravel(1.0f, 64.0f, 0.47f) >
+            PonySnowTravel(1.0f, 64.0f, 0.13f),
+            "foreground snow must move faster than distant snow");
+    Require(PonyIntegerScale(54, 90) == 2 && PonyIntegerScale(38, 90) == 2,
+            "pony sprites must use integer scaling");
     return 0;
 }
