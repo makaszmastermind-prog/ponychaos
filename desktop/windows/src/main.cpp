@@ -65,26 +65,173 @@ std::filesystem::path PanoramaAssetPath() {
     return AssetDirectoryPath() / L"panorama.png";
 }
 
+void LogDesktopDiagnostic(const std::wstring& message) {
+    OutputDebugStringW((message + L"\\r\\n").c_str());
+    wchar_t tempPath[MAX_PATH]{};
+    const DWORD length = GetTempPathW(MAX_PATH, tempPath);
+    if (!length || length >= MAX_PATH) return;
+
+    const std::filesystem::path logPath =
+        std::filesystem::path(tempPath) / L"PonyChaosDesktop.log";
+    HANDLE file = CreateFileW(logPath.c_str(), FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+
+    const std::wstring line = message + L"\\r\\n";
+    DWORD written = 0;
+    WriteFile(file, line.data(),
+        static_cast<DWORD>(line.size() * sizeof(wchar_t)), &written, nullptr);
+    CloseHandle(file);
+}
+
+std::wstring RectText(const RECT& rect) {
+    return L"[" + std::to_wstring(rect.left) + L"," +
+        std::to_wstring(rect.top) + L" - " +
+        std::to_wstring(rect.right) + L"," +
+        std::to_wstring(rect.bottom) + L"]";
+}
+
+struct WorkerSearch {
+    HWND preferred = nullptr;
+    std::vector<HWND> candidates;
+};
+
+void AddWorkerCandidate(WorkerSearch& search, HWND candidate) {
+    if (!candidate || !IsWindow(candidate)) return;
+    if (std::find(search.candidates.begin(), search.candidates.end(), candidate) ==
+        search.candidates.end()) {
+        search.candidates.push_back(candidate);
+    }
+}
+
+BOOL CALLBACK CollectWorkerWindows(HWND window, LPARAM data) {
+    auto* search = reinterpret_cast<WorkerSearch*>(data);
+    if (!search) return TRUE;
+
+    // Prefer the WorkerW immediately behind the desktop-icon host, but do not
+    // trust it until its visibility and client bounds have been validated.
+    if (FindWindowExW(window, nullptr, L"SHELLDLL_DefView", nullptr)) {
+        HWND sibling = FindWindowExW(nullptr, window, L"WorkerW", nullptr);
+        if (sibling && !search->preferred) search->preferred = sibling;
+    }
+
+    wchar_t className[64]{};
+    const int length = GetClassNameW(window, className,
+        static_cast<int>(std::size(className)));
+    if (length > 0 && wcscmp(className, L"WorkerW") == 0) {
+        AddWorkerCandidate(*search, window);
+    }
+    return TRUE;
+}
+
+void CollectWorkerCandidates(HWND progman, WorkerSearch& search) {
+    search = {};
+    EnumWindows(CollectWorkerWindows, reinterpret_cast<LPARAM>(&search));
+
+    // Some Windows builds keep the useful WorkerW as a child of Progman.
+    HWND child = nullptr;
+    while ((child = FindWindowExW(progman, child, L"WorkerW", nullptr)) != nullptr) {
+        AddWorkerCandidate(search, child);
+    }
+    if (search.preferred) {
+        AddWorkerCandidate(search, search.preferred);
+        auto it = std::find(search.candidates.begin(), search.candidates.end(),
+                            search.preferred);
+        if (it != search.candidates.end()) {
+            std::rotate(search.candidates.begin(), it, it + 1);
+        }
+    }
+}
+
+bool IsUsableWallpaperHost(HWND host, RECT* clientScreenBounds = nullptr) {
+    if (!host || !IsWindow(host) || !IsWindowVisible(host)) return false;
+
+    RECT client{};
+    if (!GetClientRect(host, &client) ||
+        client.right <= client.left || client.bottom <= client.top) {
+        return false;
+    }
+
+    POINT topLeft{ client.left, client.top };
+    POINT bottomRight{ client.right, client.bottom };
+    if (!ClientToScreen(host, &topLeft) || !ClientToScreen(host, &bottomRight)) {
+        return false;
+    }
+
+    const RECT clientOnScreen{
+        topLeft.x, topLeft.y, bottomRight.x, bottomRight.y
+    };
+    const RECT virtualScreen{
+        GetSystemMetrics(SM_XVIRTUALSCREEN),
+        GetSystemMetrics(SM_YVIRTUALSCREEN),
+        GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+        GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN)
+    };
+    if (!PonyRectContainsRect(clientOnScreen, virtualScreen)) return false;
+
+    if (clientScreenBounds) *clientScreenBounds = clientOnScreen;
+    return true;
+}
+
 HWND FindWallpaperHost() {
     HWND progman = FindWindowW(L"Progman", nullptr);
-    if (!progman) return nullptr;
+    if (!progman) {
+        LogDesktopDiagnostic(L"WorkerW: Progman was not found.");
+        return nullptr;
+    }
 
+    WorkerSearch search;
+    CollectWorkerCandidates(progman, search);
+
+    // Explorer can leave hidden or tiny WorkerW windows behind. They accept
+    // child windows but clip them, exposing fragments of the old wallpaper.
+    // Only a visible WorkerW whose CLIENT area covers the complete virtual
+    // desktop is a valid parent for our per-monitor surfaces.
+    auto chooseUsable = [&search]() -> HWND {
+        for (HWND candidate : search.candidates) {
+            RECT clientBounds{};
+            const bool usable = IsUsableWallpaperHost(candidate, &clientBounds);
+            RECT windowBounds{};
+            GetWindowRect(candidate, &windowBounds);
+            LogDesktopDiagnostic(
+                L"WorkerW candidate hwnd=" +
+                std::to_wstring(reinterpret_cast<UINT_PTR>(candidate)) +
+                L" visible=" + (IsWindowVisible(candidate) ? L"yes" : L"no") +
+                L" window=" + RectText(windowBounds) +
+                L" client-screen=" + RectText(clientBounds) +
+                L" usable=" + (usable ? L"yes" : L"no"));
+            if (usable) return candidate;
+        }
+        return nullptr;
+    };
+
+    HWND host = chooseUsable();
+    if (host) {
+        LogDesktopDiagnostic(L"WorkerW selected: " +
+            std::to_wstring(reinterpret_cast<UINT_PTR>(host)));
+        return host;
+    }
+
+    // Ask Explorer to create/recreate its wallpaper painter, but retry only
+    // after proving that no currently visible full-desktop WorkerW exists.
     DWORD_PTR ignored = 0;
     SendMessageTimeoutW(progman, 0x052C, 0, 0, SMTO_NORMAL, 1000, &ignored);
+    SendMessageTimeoutW(progman, 0x052C, 0x0D, 1, SMTO_NORMAL, 1000, &ignored);
+    SendMessageTimeoutW(progman, 0x052C, 0x0D, 0, SMTO_NORMAL, 1000, &ignored);
 
-    struct Search { HWND worker = nullptr; } search;
-    EnumWindows([](HWND window, LPARAM data) -> BOOL {
-        auto* result = reinterpret_cast<Search*>(data);
-        if (FindWindowExW(window, nullptr, L"SHELLDLL_DefView", nullptr)) {
-            result->worker = FindWindowExW(nullptr, window, L"WorkerW", nullptr);
-            return FALSE;
-        }
-        return TRUE;
-    }, reinterpret_cast<LPARAM>(&search));
+    CollectWorkerCandidates(progman, search);
+    host = chooseUsable();
+    if (!host) {
+        LogDesktopDiagnostic(
+            L"WorkerW: no visible parent covers the full virtual desktop; "
+            L"refusing to create clipped wallpaper windows.");
+        return nullptr;
+    }
 
-    if (search.worker && IsWindow(search.worker)) return search.worker;
-    HWND fallback = FindWindowExW(nullptr, progman, L"WorkerW", nullptr);
-    return fallback ? fallback : progman;
+    LogDesktopDiagnostic(L"WorkerW selected after Explorer refresh: " +
+        std::to_wstring(reinterpret_cast<UINT_PTR>(host)));
+    return host;
 }
 
 bool IsFullscreenApp(HWND ownWindow) {
@@ -890,19 +1037,37 @@ private:
             });
         if (monitors.empty()) return;
 
-        // Parent client origin expressed in physical screen coordinates.
-        // Each physical display gets one child window positioned only over its
-        // own rectangle; there is no full-virtual-screen wallpaper surface.
+        // A valid parent must expose the complete virtual desktop through
+        // its CLIENT area; checking only GetWindowRect misses clipped WorkerW
+        // leftovers that still accept child windows.
+        RECT hostClientOnScreen{};
+        if (!IsUsableWallpaperHost(host, &hostClientOnScreen)) {
+            LogDesktopDiagnostic(L"WorkerW rejected immediately before attach.");
+            return;
+        }
+
+        RECT hostClient{};
+        if (!GetClientRect(host, &hostClient)) return;
         POINT parentOriginOnScreen{ 0, 0 };
-        SetLastError(ERROR_SUCCESS);
-        const int mapped = MapWindowPoints(host, nullptr, &parentOriginOnScreen, 1);
-        if (mapped == 0 && GetLastError() != ERROR_SUCCESS) return;
+        if (!ClientToScreen(host, &parentOriginOnScreen)) return;
+        const RECT hostClientLocal{ 0, 0, hostClient.right, hostClient.bottom };
+
+        LogDesktopDiagnostic(L"WorkerW attach parent screen-client=" +
+            RectText(hostClientOnScreen) + L" local-client=" +
+            RectText(hostClientLocal));
 
         for (size_t i = 0; i < monitors.size(); ++i) {
             const auto& monitor = monitors[i];
             const RECT childRect = PonyScreenRectToParentClient(
                 monitor.screenRect, parentOriginOnScreen);
-            if (!PonyRectIsValid(childRect)) continue;
+            if (!PonyRectIsValid(childRect) ||
+                !PonyRectContainsRect(hostClientLocal, childRect)) {
+                LogDesktopDiagnostic(L"Monitor rejected: monitor=" +
+                    RectText(monitor.screenRect) + L" child-client=" +
+                    RectText(childRect) + L" parent-local=" +
+                    RectText(hostClientLocal));
+                continue;
+            }
 
             auto surface = std::make_unique<Surface>();
             surface->monitor = monitor.handle;
@@ -933,10 +1098,42 @@ private:
                 continue;
             }
 
+            if (!SetWindowPos(child, HWND_BOTTOM, childRect.left, childRect.top,
+                    width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
+                LogDesktopDiagnostic(L"SetWindowPos failed for monitor " +
+                    std::to_wstring(i + 1));
+                DestroyWindow(child);
+                surfaces_.pop_back();
+                continue;
+            }
+
+            RECT actualScreen{};
+            RECT actualClient{};
+            const bool geometryOk =
+                GetWindowRect(child, &actualScreen) &&
+                GetClientRect(child, &actualClient) &&
+                actualScreen.left == monitor.screenRect.left &&
+                actualScreen.top == monitor.screenRect.top &&
+                actualScreen.right == monitor.screenRect.right &&
+                actualScreen.bottom == monitor.screenRect.bottom &&
+                actualClient.right - actualClient.left == width &&
+                actualClient.bottom - actualClient.top == height &&
+                IsWindowVisible(child);
+
+            if (!geometryOk) {
+                LogDesktopDiagnostic(L"Monitor surface geometry mismatch: expected=" +
+                    RectText(monitor.screenRect) + L" actual=" +
+                    RectText(actualScreen) + L" client=" +
+                    RectText(actualClient));
+                DestroyWindow(child);
+                surfaces_.pop_back();
+                continue;
+            }
+
+            LogDesktopDiagnostic(L"Monitor surface accepted: " +
+                RectText(actualScreen) + L" fps=" + std::to_wstring(current->fps));
             current->startTime = GetTickCount64();
             SetTimer(child, kTimer, current->timerIntervalMs, nullptr);
-            SetWindowPos(child, HWND_BOTTOM, childRect.left, childRect.top,
-                width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
 
         UpdatePause();
