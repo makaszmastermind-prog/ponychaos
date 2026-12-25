@@ -11,6 +11,7 @@
 #include "pony_selection.h"
 #include "scene_motion.h"
 #include "ground_line.h"
+#include "scene_timing.h"
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <d2d1.h>
@@ -81,6 +82,14 @@ constexpr int kSettingsSnow = 3018;
 constexpr int kSettingsPonyCount = 3019;
 constexpr int kSettingsPonyTimer = 3020;
 constexpr int kSettingsCalibrationLine = 3021;
+constexpr int kSettingsPageDisplay = 3022;
+constexpr int kSettingsPagePonies = 3023;
+constexpr int kSettingsPageBackgrounds = 3024;
+constexpr int kSettingsPageFolders = 3025;
+constexpr int kSettingsBackgroundCombo = 3026;
+constexpr int kSettingsBackgroundHeightDown = 3027;
+constexpr int kSettingsBackgroundHeightUp = 3028;
+constexpr int kSettingsBackgroundRefresh = 3029;
 constexpr UINT kFpsNotConfigured = std::numeric_limits<UINT>::max();
 constexpr int kDebugEditY = 2101;
 constexpr int kDebugUp = 2102;
@@ -143,38 +152,85 @@ std::wstring ExePath() {
     return path;
 }
 
+std::filesystem::path ApplicationRootDirectoryPath() {
+    const std::filesystem::path executable(ExePath());
+    return executable.empty() ? std::filesystem::path{} : executable.parent_path();
+}
+
 std::filesystem::path AssetDirectoryPath() {
-    return std::filesystem::path(ExePath()).parent_path() / L"assets";
+    const auto root = ApplicationRootDirectoryPath();
+    return root.empty() ? std::filesystem::path{} : root / L"assets";
+}
+
+std::filesystem::path BackgroundAssetDirectoryPath() {
+    return AssetDirectoryPath() / L"backgrounds";
 }
 
 std::filesystem::path PanoramaAssetPath() {
-    // The portable package supplies a validated PNG fallback. A path selected
-    // by the user in Documents\\Pony Chaos\\settings.ini takes precedence.
-    return AssetDirectoryPath() / L"panorama.png";
+    // Prefer the supplied winter pixel-art scene. Keep safe fallbacks so an
+    // older portable package still renders while it is being upgraded.
+    const auto winter = BackgroundAssetDirectoryPath() / L"winter.jpg";
+    const auto mobile = BackgroundAssetDirectoryPath() / L"phone.png";
+    const auto legacy = AssetDirectoryPath() / L"panorama.png";
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(winter, ec)) return winter;
+    ec.clear();
+    if (std::filesystem::is_regular_file(mobile, ec)) return mobile;
+    return legacy;
 }
 
 std::filesystem::path PonyLibraryDirectoryPath() {
     return AssetDirectoryPath() / L"pony-library";
 }
 std::filesystem::path UserDataDirectoryPath() {
-    wchar_t documents[MAX_PATH]{};
-    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL | CSIDL_FLAG_CREATE,
-            nullptr, SHGFP_TYPE_CURRENT, documents))) return {};
-    const auto directory = std::filesystem::path(documents) / L"Pony Chaos";
-    std::error_code ec;
-    std::filesystem::create_directories(directory, ec);
+    const auto directory = ApplicationRootDirectoryPath();
+    if (directory.empty()) return {};
 
-    // One-time migration from the earlier hidden AppData location, preserving
-    // existing settings, backgrounds and user GIFs.
-    wchar_t localAppData[MAX_PATH]{};
-    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE,
-            nullptr, SHGFP_TYPE_CURRENT, localAppData))) {
-        const auto legacy = std::filesystem::path(localAppData) / L"PonyChaos";
-        const bool hasNewSettings = std::filesystem::exists(directory / L"settings.ini", ec);
-        if (!hasNewSettings && std::filesystem::exists(legacy, ec) && legacy != directory) {
-            std::filesystem::copy(legacy, directory,
-                std::filesystem::copy_options::recursive |
-                std::filesystem::copy_options::skip_existing, ec);
+    // Migrate old Documents data once, preserving the original files.
+    static bool migrationChecked = false;
+    if (!migrationChecked) {
+        migrationChecked = true;
+        wchar_t documents[MAX_PATH]{};
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL | CSIDL_FLAG_CREATE,
+                nullptr, SHGFP_TYPE_CURRENT, documents))) {
+            const auto legacy = std::filesystem::path(documents) / L"Pony Chaos";
+            const auto newSettings = directory / L"settings.ini";
+            std::error_code ec;
+            if (std::filesystem::exists(legacy, ec) &&
+                !std::filesystem::exists(newSettings, ec)) {
+                const auto oldSettings = legacy / L"settings.ini";
+                if (std::filesystem::is_regular_file(oldSettings, ec)) {
+                    std::filesystem::copy_file(oldSettings, newSettings,
+                        std::filesystem::copy_options::skip_existing, ec);
+                }
+                for (const wchar_t* folderName : { L"Ponies", L"Backgrounds" }) {
+                    const auto oldFolder = legacy / folderName;
+                    const auto newFolder = directory / folderName;
+                    if (std::filesystem::exists(oldFolder, ec)) {
+                        std::filesystem::create_directories(newFolder, ec);
+                        std::filesystem::copy(oldFolder, newFolder,
+                            std::filesystem::copy_options::recursive |
+                            std::filesystem::copy_options::skip_existing, ec);
+                    }
+                }
+                if (std::filesystem::exists(newSettings, ec)) {
+                    wchar_t oldPath[32768]{};
+                    GetPrivateProfileStringW(L"Background", L"Path", L"",
+                        oldPath, static_cast<DWORD>(std::size(oldPath)),
+                        newSettings.c_str());
+                    if (oldPath[0] != L'\0') {
+                        const std::filesystem::path selected(oldPath);
+                        const auto relative = selected.lexically_relative(legacy);
+                        if (!relative.empty() && *relative.begin() != L"..") {
+                            const auto migratedPath = directory / relative;
+                            if (std::filesystem::is_regular_file(migratedPath, ec)) {
+                                WritePrivateProfileStringW(L"Background", L"Path",
+                                    migratedPath.c_str(), newSettings.c_str());
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     return directory;
@@ -218,6 +274,15 @@ std::filesystem::path SelectedPanoramaAssetPath() {
         }
     }
     return PanoramaAssetPath();
+}
+
+bool IsSupportedBackgroundFile(const std::filesystem::path& path) {
+    std::wstring extension = path.extension().wstring();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+        [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+    return extension == L".png" || extension == L".jpg" ||
+        extension == L".jpeg" || extension == L".bmp" ||
+        extension == L".webp" || extension == L".gif";
 }
 
 UINT ReadDisplayFpsSetting(const std::wstring& deviceName) {
@@ -607,10 +672,11 @@ public:
         calibrationLineVisible_ = ReadCalibrationLineEnabledSetting();
         ponyCountSetting_ = ReadSceneIntSetting(L"PonyCount", 0, 0, 24);
         ponySwitchSeconds_ = static_cast<UINT>(
-            ReadSceneIntSetting(L"PonySwitchSeconds", 45, 5, 3600));
+            ReadSceneIntSetting(L"PonySwitchSeconds", 300, 5, 3600));
         const COLORREF fpsColor = ReadFpsColorSetting();
         fpsColor_ = C(GetRValue(fpsColor), GetGValue(fpsColor), GetBValue(fpsColor));
         debugBackgroundScale_ = ReadSceneFloatSetting(L"BackgroundScale", 1.0f, 0.5f, 3.0f);
+        debugBackgroundHeightScale_ = ReadSceneFloatSetting(L"BackgroundHeight", 1.0f, 0.5f, 2.0f);
         debugPonyScale_ = ReadSceneFloatSetting(L"PonyScale", 1.0f, 0.35f, 3.0f);
         debugLineOffsetTexturePixels_ = ReadSceneFloatSetting(L"GroundOffset", 0.0f,
             -static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)),
@@ -701,9 +767,7 @@ public:
         FLOAT dpiX = 96.0f, dpiY = 96.0f;
         target_->GetDpi(&dpiX, &dpiY);
         const float artHeightDip = PanoramaHeight(size);
-        const float artWidthDip = panoramaHeight_ > 0
-            ? artHeightDip * static_cast<float>(panoramaWidth_) /
-                static_cast<float>(panoramaHeight_) : 0.0f;
+        const float artWidthDip = size.width * debugBackgroundScale_;
         const float artWidthPx = artWidthDip * dpiX / 96.0f;
         const float artHeightPx = artHeightDip * dpiY / 96.0f;
         out << std::fixed << std::setprecision(2);
@@ -728,6 +792,7 @@ public:
         debugLineOffsetTexturePixels_ = 0.0f;
         debugPonyScale_ = 1.0f;
         debugBackgroundScale_ = 1.0f;
+        debugBackgroundHeightScale_ = 1.0f;
     }
 
     void Draw(HWND hwnd, float seconds, bool paused,
@@ -744,7 +809,8 @@ public:
         DrawPanorama(sceneSize, seconds);
         if (snowEnabled_) DrawFallingSnow(sceneSize, seconds);
         DrawPonies(sceneSize, seconds, screenNumber);
-        DrawFooter(sceneSize, paused, screenNumber, screenCount, targetFps, measuredFps);
+        DrawFooter(sceneSize, paused, targetFps, measuredFps);
+        static_cast<void>(screenCount);
         if (debugOverlay || calibrationLineVisible_) DrawDebugOverlay(sceneSize);
 
         if (target_->EndDraw() == D2DERR_RECREATE_TARGET) ReleaseTarget();
@@ -1166,14 +1232,15 @@ private:
         background_->SetTransform(D2D1::Matrix3x2F::Identity());
     }
 
-    float PanoramaHeight(D2D1_SIZE_F) const {
-        if (panoramaWidth_ == 0 || panoramaHeight_ == 0) return 0.0f;
-        // 100% is the calibrated 1:1 physical-pixel mapping. The optional
-        // debug scale multiplies it without depending on the window dimensions.
-        FLOAT dpiX = 96.0f, dpiY = 96.0f;
-        if (target_) target_->GetDpi(&dpiX, &dpiY);
-        return static_cast<float>(panoramaHeight_) * 96.0f *
-            debugBackgroundScale_ / std::max(1.0f, dpiY);
+    float PanoramaHeight(D2D1_SIZE_F scene) const {
+        if (panoramaWidth_ == 0 || panoramaHeight_ == 0 || scene.width <= 0.0f) {
+            return 0.0f;
+        }
+        // 100% fits monitor width. Overall scale changes both axes;
+        // BackgroundHeight independently stretches only the vertical axis.
+        return static_cast<float>(panoramaHeight_) *
+            scene.width / static_cast<float>(panoramaWidth_) *
+            debugBackgroundScale_ * debugBackgroundHeightScale_;
     }
 
     float SnowLineY(D2D1_SIZE_F s) const {
@@ -1190,45 +1257,22 @@ private:
             artHeight / static_cast<float>(panoramaHeight_);
     }
 
-    void DrawPanorama(D2D1_SIZE_F s, float seconds) {
-        if (!panoramaBitmap_ || panoramaWidth_ == 0 || panoramaHeight_ == 0) {
-            // Keep a clean sky if the PNG is missing; never draw the old city.
-            return;
-        }
-
+    void DrawPanorama(D2D1_SIZE_F s, float) {
+        if (!panoramaBitmap_ || panoramaWidth_ == 0 || panoramaHeight_ == 0) return;
         const float artHeight = PanoramaHeight(s);
-        if (artHeight <= 0.0f) return;
-        const float tileWidth = artHeight *
-            static_cast<float>(panoramaWidth_) /
-            static_cast<float>(panoramaHeight_);
-        if (tileWidth <= 0.0f) return;
-
-        const float loopWidth = tileWidth * 2.0f;
-        // Positive offset moves the scenery to the right, matching Android.
-        const float offset = PonyPositiveLoopOffset(seconds, 38.0f, loopWidth);
+        const float artWidth = s.width * debugBackgroundScale_;
+        if (artHeight <= 0.0f || artWidth <= 0.0f) return;
+        // Draw one complete image. Do not tile normal photographs or create
+        // visible panorama seams.
+        const float left = (s.width - artWidth) * 0.5f;
         const float top = s.height - artHeight;
+        const D2D1_RECT_F destination = D2D1::RectF(
+            left, top, left + artWidth, s.height);
         const D2D1_RECT_F source = D2D1::RectF(
             0.0f, 0.0f, static_cast<float>(panoramaWidth_),
             static_cast<float>(panoramaHeight_));
-
-        const int firstTile = static_cast<int>(std::floor(-offset / tileWidth)) - 1;
-        const int lastTile = static_cast<int>(std::ceil((s.width - offset) / tileWidth)) + 1;
-        for (int tileIndex = firstTile; tileIndex <= lastTile; ++tileIndex) {
-            // Round shared tile boundaries identically: this prevents a
-            // fractional-coordinate hairline from exposing the sky beneath.
-            const float tileLeft = std::round(tileIndex * tileWidth + offset);
-            const float tileRight = std::round((tileIndex + 1) * tileWidth + offset);
-            // Extend neighbouring tile draws by one physical pixel so
-            // Direct2D never exposes a background hairline between quads.
-            const D2D1_RECT_F destination = D2D1::RectF(
-                tileLeft - 1.0f, top, tileRight + 1.0f, s.height);
-
-            // The supplied panorama is already horizontally seamless.
-            // Repeat it in its original orientation; do not mirror the trees
-            // or lamps at alternate joins. Nearest-neighbor keeps pixel edges sharp.
-            target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
-                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
-        }
+        target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
     }
 
     void DrawFallingSnow(D2D1_SIZE_F s, float seconds) {
@@ -1318,23 +1362,11 @@ private:
 
         std::vector<size_t> candidates;
         candidates.reserve(count);
+        const unsigned int epoch = PonyTimerEpoch(seconds, switchPeriod);
         for (unsigned int i = 0; i < count; ++i) {
-            // Each slot has a randomized phase and a slightly different
-            // interval (75–125% of the selected value), so ponies change
-            // independently instead of swapping all at once.
-            unsigned int slotSeed = (i + 1U) * 2891336453U +
-                screenNumber * 277803737U + 0x9E3779B9U;
-            slotSeed ^= slotSeed >> 16U;
-            slotSeed *= 2246822519U;
-            slotSeed ^= slotSeed >> 13U;
-            const float intervalFactor = 0.75f +
-                static_cast<float>((slotSeed >> 8U) % 501U) / 1000.0f;
-            const double interval = std::max(1.0,
-                static_cast<double>(switchPeriod) * intervalFactor);
-            const double phase = static_cast<double>(slotSeed % switchPeriod);
-            const unsigned int period = static_cast<unsigned int>(
-                std::max(0.0, std::floor((seconds + phase) / interval)));
-            unsigned int seed = period * 747796405U +
+            // All slots use the same epoch and therefore replace the entire
+            // visible lineup together on the timer boundary.
+            unsigned int seed = epoch * 747796405U +
                 (i + 1U) * 2891336453U + screenNumber * 277803737U;
             seed = (seed ^ (seed >> 16U)) * 2246822519U;
             seed ^= seed >> 13U;
@@ -1392,39 +1424,31 @@ private:
                          std::min(s.height, y + 0.25f)), C(255, 255, 255, 255));
     }
 
-    void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int screenNumber,
-                    unsigned int screenCount, unsigned int targetFps,
+    void DrawFooter(D2D1_SIZE_F s, bool paused, unsigned int targetFps,
                     unsigned int measuredFps) {
-        if (captionFormat_) {
-            const std::wstring screenLabel = L"ЭКРАН " +
-                std::to_wstring(screenNumber) + L"/" + std::to_wstring(screenCount);
-            const auto footer = D2D1::RectF(0, s.height * .91f,
-                s.width, s.height * .91f + 32.0f);
-            if (paused) {
-                const std::wstring caption = L"АНИМАЦИЯ ПРИОСТАНОВЛЕНА";
-                brush_->SetColor(C(206, 221, 245, 180));
-                target_->DrawText(caption.c_str(), static_cast<UINT32>(caption.size()),
-                    captionFormat_.Get(), footer, brush_.Get());
-            } else if (fpsVisible_) {
-                const std::wstring caption = screenLabel + L"  •  FPS " +
-                    (measuredFps > 0 ? std::to_wstring(measuredFps) : L"—") +
-                    L"/" + std::to_wstring(targetFps);
-                const float pillWidth = std::min(300.0f, s.width - 24.0f);
-                const auto pill = D2D1::RoundedRect(
-                    D2D1::RectF((s.width - pillWidth) * 0.5f,
-                        s.height * .91f - 3.0f,
-                        (s.width + pillWidth) * 0.5f,
-                        s.height * .91f + 30.0f), 8.0f, 8.0f);
-                brush_->SetColor(C(7, 15, 35, 205));
-                target_->FillRoundedRectangle(pill, brush_.Get());
-                brush_->SetColor(fpsColor_);
-                target_->DrawText(caption.c_str(), static_cast<UINT32>(caption.size()),
-                    captionFormat_.Get(), footer, brush_.Get());
-            } else {
-                brush_->SetColor(C(206, 221, 245, 150));
-                target_->DrawText(screenLabel.c_str(), static_cast<UINT32>(screenLabel.size()),
-                    captionFormat_.Get(), footer, brush_.Get());
-            }
+        if (!captionFormat_) return;
+        const auto footer = D2D1::RectF(0, s.height * .91f,
+            s.width, s.height * .91f + 32.0f);
+        if (paused) {
+            const std::wstring caption = L"АНИМАЦИЯ ПРИОСТАНОВЛЕНА";
+            brush_->SetColor(C(206, 221, 245, 180));
+            target_->DrawText(caption.c_str(), static_cast<UINT32>(caption.size()),
+                captionFormat_.Get(), footer, brush_.Get());
+        } else if (fpsVisible_) {
+            const std::wstring caption = L"FPS " +
+                (measuredFps > 0 ? std::to_wstring(measuredFps) : L"—") +
+                L"/" + std::to_wstring(targetFps);
+            const float pillWidth = std::min(220.0f, s.width - 24.0f);
+            const auto pill = D2D1::RoundedRect(
+                D2D1::RectF((s.width - pillWidth) * 0.5f,
+                    s.height * .91f - 3.0f,
+                    (s.width + pillWidth) * 0.5f,
+                    s.height * .91f + 30.0f), 8.0f, 8.0f);
+            brush_->SetColor(C(7, 15, 35, 205));
+            target_->FillRoundedRectangle(pill, brush_.Get());
+            brush_->SetColor(fpsColor_);
+            target_->DrawText(caption.c_str(), static_cast<UINT32>(caption.size()),
+                captionFormat_.Get(), footer, brush_.Get());
         }
     }
 
@@ -1444,6 +1468,7 @@ private:
     float debugLineOffsetTexturePixels_ = 0.0f;
     float debugPonyScale_ = 1.0f;
     float debugBackgroundScale_ = 1.0f;
+    float debugBackgroundHeightScale_ = 1.0f;
     bool fpsVisible_ = true;
     bool snowEnabled_ = true;
     bool calibrationLineVisible_ = false;
@@ -1474,7 +1499,6 @@ class App {
         HANDLE frameTimer = nullptr;
         UINT_PTR fallbackTimer = 0;
         ULONGLONG startTime = 0;
-        float phaseOffset = 0.0f;
         UINT fps = 30; // current per-monitor frame cap
         UINT autoCeilingFps = 30;
         UINT timerIntervalMs = 33;
@@ -1994,7 +2018,7 @@ private:
                 if (surface->fpsMeter.OnFrame(now)) AdaptAutomaticFps(*surface);
                 const float elapsed =
                     static_cast<float>(now - surface->startTime) / 1000.0f;
-                surface->renderer->Draw(hwnd, elapsed + surface->phaseOffset, paused_,
+                surface->renderer->Draw(hwnd, elapsed, paused_,
                     static_cast<unsigned int>(SurfaceIndex(hwnd) + 1),
                     static_cast<unsigned int>(surfaces_.size()),
                     surface->fps, surface->fpsMeter.measuredFps,
@@ -2099,7 +2123,6 @@ private:
             surface->autoCeilingFps = std::clamp(monitor.refreshHz, 15U, 240U);
             surface->autoFps = monitor.configuredFps == 0;
             surface->timerIntervalMs = monitor.timerIntervalMs;
-            surface->phaseOffset = static_cast<float>(i) * 2.7f;
             surfaces_.push_back(std::move(surface));
             Surface* current = surfaces_.back().get();
 
@@ -2224,6 +2247,21 @@ private:
         }
     }
 
+    void ShowSettingsPage(int page) {
+        settingsCurrentPage_ = std::clamp(page, 0, 3);
+        for (size_t group = 0; group < settingsPageControls_.size(); ++group) {
+            const int visibility = static_cast<int>(group) == settingsCurrentPage_
+                ? SW_SHOW : SW_HIDE;
+            for (const HWND control : settingsPageControls_[group]) {
+                if (control && IsWindow(control)) ShowWindow(control, visibility);
+            }
+            if (settingsPageButtons_[group]) {
+                EnableWindow(settingsPageButtons_[group],
+                    static_cast<int>(group) != settingsCurrentPage_);
+            }
+        }
+    }
+
     HWND CreateSettingsControl(LPCWSTR className, LPCWSTR caption, DWORD style,
                                int id, int x, int y, int width, int height) {
         HWND control = CreateWindowExW(0, className, caption,
@@ -2233,44 +2271,58 @@ private:
         if (control) {
             SendMessageW(control, WM_SETFONT,
                 reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+            if (settingsBuildPage_ >= 0 &&
+                static_cast<size_t>(settingsBuildPage_) < settingsPageControls_.size()) {
+                settingsPageControls_[static_cast<size_t>(settingsBuildPage_)].push_back(control);
+            }
         }
         return control;
     }
 
     void CreateSettingsControls() {
         fpsComboBoxes_.clear();
+        for (auto& page : settingsPageControls_) page.clear();
+        settingsBuildPage_ = -1;
         constexpr int left = 18;
-        constexpr int rowHeight = 62;
-        int y = 16;
+
+        settingsPageButtons_[0] = CreateSettingsControl(L"BUTTON", L"Мониторы",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsPageDisplay, 18, 16, 160, 34);
+        settingsPageButtons_[1] = CreateSettingsControl(L"BUTTON", L"Пони",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsPagePonies, 190, 16, 160, 34);
+        settingsPageButtons_[2] = CreateSettingsControl(L"BUTTON", L"Фоны",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsPageBackgrounds, 362, 16, 160, 34);
+        settingsPageButtons_[3] = CreateSettingsControl(L"BUTTON", L"Папки",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsPageFolders, 534, 16, 160, 34);
+        CreateSettingsControl(L"BUTTON", L"Закрыть", BS_PUSHBUTTON | WS_TABSTOP,
+            kSettingsClose, 640, 478, 88, 30);
+
+        // PAGE 1 — monitor-specific FPS controls.
+        settingsBuildPage_ = 0;
+        int y = 66;
         const std::array<UINT, 14> fpsChoices{
             0U, 15U, 20U, 24U, 30U, 40U, 48U, 60U,
             75U, 90U, 120U, 144U, 165U, 240U
         };
-
         CreateSettingsControl(L"STATIC", L"Частота кадров для каждого монитора",
-            SS_LEFT, 0, left, y, 600, 22);
-        y += 28;
-
+            SS_LEFT, 0, left, y, 620, 22);
+        y += 30;
         if (displayMonitors_.empty()) {
             CreateSettingsControl(L"STATIC", L"Мониторы не обнаружены.",
                 SS_LEFT, 0, left, y, 450, 24);
-            y += 38;
+            y += 36;
         }
-
         for (size_t i = 0; i < displayMonitors_.size(); ++i) {
             const auto& monitor = displayMonitors_[i];
             const int width = monitor.screenRect.right - monitor.screenRect.left;
             const int height = monitor.screenRect.bottom - monitor.screenRect.top;
-            const std::wstring title = L"Экран " + std::to_wstring(i + 1) +
-                L" — " + monitor.deviceName + L"  " +
-                std::to_wstring(width) + L"x" + std::to_wstring(height) +
-                L"  " + std::to_wstring(monitor.refreshHz) + L" Гц";
+            const std::wstring title = L"Монитор " + std::to_wstring(i + 1) +
+                L" — " + std::to_wstring(width) + L"x" + std::to_wstring(height) +
+                L", " + std::to_wstring(monitor.refreshHz) + L" Гц";
             CreateSettingsControl(L"STATIC", title.c_str(), SS_LEFT,
-                0, left, y, 650, 22);
-
+                0, left, y, 620, 22);
             HWND combo = CreateSettingsControl(L"COMBOBOX", L"",
                 CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP | ES_AUTOHSCROLL,
-                3100 + static_cast<int>(i), left, y + 24, 245, 250);
+                3100 + static_cast<int>(i), left, y + 24, 245, 220);
             const UINT selectedFps = monitor.configuredFps == kFpsNotConfigured
                 ? std::clamp(monitor.refreshHz, 15U, 240U)
                 : monitor.configuredFps;
@@ -2296,35 +2348,38 @@ private:
             }
             SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(selectedIndex), 0);
             fpsComboBoxes_.push_back(combo);
-            y += rowHeight;
+            y += 58;
         }
-
         showFpsCheckbox_ = CreateSettingsControl(L"BUTTON", L"Показывать FPS на обоях",
             BS_AUTOCHECKBOX | WS_TABSTOP, kSettingsShowFps,
-            left, y, 220, 26);
+            left, y + 2, 220, 26);
         SendMessageW(showFpsCheckbox_, BM_SETCHECK,
             ReadShowFpsSetting() ? BST_CHECKED : BST_UNCHECKED, 0);
         fpsColorButton_ = CreateSettingsControl(L"BUTTON", L"Цвет счётчика…",
             BS_PUSHBUTTON | WS_TABSTOP, kSettingsFpsColor,
-            left + 240, y - 2, 150, 30);
-        y += 38;
+            left + 240, y, 150, 30);
+        y += 42;
+        CreateSettingsControl(L"BUTTON", L"Сохранить FPS мониторов",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsApply,
+            left, y, 190, 32);
 
+        // PAGE 2 — pony count, synchronized timer, snow and ground calibration.
+        settingsBuildPage_ = 1;
+        y = 66;
         CreateSettingsControl(L"STATIC", L"Пони и снег",
-            SS_LEFT, 0, left, y, 600, 22);
-        y += 28;
-
+            SS_LEFT, 0, left, y, 620, 22);
+        y += 32;
         snowCheckbox_ = CreateSettingsControl(L"BUTTON", L"Включить снег",
             BS_AUTOCHECKBOX | WS_TABSTOP, kSettingsSnow,
             left, y, 180, 26);
         SendMessageW(snowCheckbox_, BM_SETCHECK,
             ReadSnowEnabledSetting() ? BST_CHECKED : BST_UNCHECKED, 0);
-        y += 32;
-
-        CreateSettingsControl(L"STATIC", L"Количество пони на экране:",
-            SS_LEFT, 0, left, y + 4, 210, 24);
+        y += 42;
+        CreateSettingsControl(L"STATIC", L"Количество пони на каждом мониторе:",
+            SS_LEFT, 0, left, y + 4, 250, 24);
         ponyCountCombo_ = CreateSettingsControl(L"COMBOBOX", L"",
             CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-            kSettingsPonyCount, left + 220, y, 210, 220);
+            kSettingsPonyCount, left + 270, y, 245, 240);
         for (int count = 0; count <= 24; ++count) {
             const std::wstring label = count == 0
                 ? L"Автоматически по ширине экрана"
@@ -2337,19 +2392,18 @@ private:
         const int configuredPonyCount = ReadSceneIntSetting(L"PonyCount", 0, 0, 24);
         SendMessageW(ponyCountCombo_, CB_SETCURSEL,
             static_cast<WPARAM>(configuredPonyCount), 0);
-        y += 34;
-
-        CreateSettingsControl(L"STATIC", L"Менять пони каждые:",
-            SS_LEFT, 0, left, y + 4, 210, 24);
+        y += 42;
+        CreateSettingsControl(L"STATIC", L"Менять всех пони одновременно каждые:",
+            SS_LEFT, 0, left, y + 4, 250, 24);
         ponyTimerCombo_ = CreateSettingsControl(L"COMBOBOX", L"",
             CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-            kSettingsPonyTimer, left + 220, y, 210, 220);
+            kSettingsPonyTimer, left + 270, y, 190, 220);
         const std::array<int, 9> timerChoices{5, 15, 30, 45, 60, 90, 120, 300, 600};
-        int selectedTimerIndex = 3;
-        const int configuredTimer = ReadSceneIntSetting(L"PonySwitchSeconds", 45, 5, 3600);
+        int selectedTimerIndex = 0;
+        const int configuredTimer = ReadSceneIntSetting(L"PonySwitchSeconds", 300, 5, 3600);
         for (size_t i = 0; i < timerChoices.size(); ++i) {
             const int seconds = timerChoices[i];
-            std::wstring label = seconds < 60
+            const std::wstring label = seconds < 60
                 ? std::to_wstring(seconds) + L" сек."
                 : std::to_wstring(seconds / 60) + L" мин.";
             const LRESULT index = SendMessageW(ponyTimerCombo_, CB_ADDSTRING, 0,
@@ -2369,87 +2423,115 @@ private:
         }
         SendMessageW(ponyTimerCombo_, CB_SETCURSEL,
             static_cast<WPARAM>(selectedTimerIndex), 0);
-        y += 40;
-
-        CreateSettingsControl(L"STATIC", L"Каждый пони меняется отдельно в случайный момент; размер настраивается выше.",
-            SS_LEFT, 0, left, y, 680, 24);
-        y += 34;
-
-        CreateSettingsControl(L"STATIC", L"Внешний вид (настраивается здесь, без отдельного калибратора)",
-            SS_LEFT, 0, left, y, 680, 22);
-        y += 28;
-
-        CreateSettingsControl(L"STATIC", L"Масштаб фона:", SS_LEFT, 0,
-            left, y + 4, 160, 24);
-        sceneBackgroundValue_ = CreateSettingsControl(L"STATIC", L"100%",
-            SS_LEFT, 0, left + 165, y + 4, 60, 24);
-        CreateSettingsControl(L"BUTTON", L"−5%", BS_PUSHBUTTON,
-            kSettingsBgDown, left + 240, y, 70, 30);
-        CreateSettingsControl(L"BUTTON", L"+5%", BS_PUSHBUTTON,
-            kSettingsBgUp, left + 316, y, 70, 30);
         y += 36;
-
-        CreateSettingsControl(L"STATIC", L"Размер пони:", SS_LEFT, 0,
-            left, y + 4, 160, 24);
+        CreateSettingsControl(L"STATIC",
+            L"Все выбранные персонажи обновляются вместе на границе одного общего таймера.",
+            SS_LEFT, 0, left, y, 660, 24);
+        y += 38;
+        CreateSettingsControl(L"STATIC", L"Размер пони:",
+            SS_LEFT, 0, left, y + 4, 160, 24);
         scenePonyValue_ = CreateSettingsControl(L"STATIC", L"100%",
             SS_LEFT, 0, left + 165, y + 4, 60, 24);
         CreateSettingsControl(L"BUTTON", L"−5%", BS_PUSHBUTTON,
             kSettingsPonyDown, left + 240, y, 70, 30);
         CreateSettingsControl(L"BUTTON", L"+5%", BS_PUSHBUTTON,
             kSettingsPonyUp, left + 316, y, 70, 30);
-        y += 36;
-
+        y += 42;
         calibrationLineCheckbox_ = CreateSettingsControl(
-            L"BUTTON", L"Показывать линию калибровки на обоях",
+            L"BUTTON", L"Показывать линию калибровки",
             BS_AUTOCHECKBOX | WS_TABSTOP, kSettingsCalibrationLine,
-            left, y, 300, 26);
+            left, y, 280, 26);
         SendMessageW(calibrationLineCheckbox_, BM_SETCHECK,
             ReadCalibrationLineEnabledSetting() ? BST_CHECKED : BST_UNCHECKED, 0);
-        y += 30;
-
-        CreateSettingsControl(L"STATIC", L"Положение линии снега:", SS_LEFT, 0,
-            left, y + 4, 190, 24);
+        y += 38;
+        CreateSettingsControl(L"STATIC", L"Положение линии земли:",
+            SS_LEFT, 0, left, y + 4, 180, 24);
         sceneLineValue_ = CreateSettingsControl(L"STATIC", L"0 px",
-            SS_LEFT, 0, left + 195, y + 4, 70, 24);
+            SS_LEFT, 0, left + 185, y + 4, 70, 24);
         CreateSettingsControl(L"BUTTON", L"Выше 1 px", BS_PUSHBUTTON,
-            kSettingsLineUp, left + 275, y, 95, 30);
+            kSettingsLineUp, left + 270, y, 95, 30);
         CreateSettingsControl(L"BUTTON", L"Ниже 1 px", BS_PUSHBUTTON,
-            kSettingsLineDown, left + 377, y, 95, 30);
-        CreateSettingsControl(L"BUTTON", L"Сброс вида", BS_PUSHBUTTON,
-            kSettingsSceneReset, left + 480, y, 110, 30);
-        y += 40;
-        UpdateSceneSettingsLabels();
+            kSettingsLineDown, left + 372, y, 95, 30);
+        CreateSettingsControl(L"BUTTON", L"Сбросить вид", BS_PUSHBUTTON,
+            kSettingsSceneReset, left + 474, y, 115, 30);
 
-        const std::wstring backgroundLabel = L"Текущий фон: " +
-            SelectedPanoramaAssetPath().filename().wstring();
-        CreateSettingsControl(L"STATIC", backgroundLabel.c_str(), SS_LEFT,
-            0, left, y, 650, 22);
-        y += 28;
-
-        CreateSettingsControl(L"BUTTON", L"Выбрать фон…", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsBackground, left, y, 135, 32);
-        CreateSettingsControl(L"BUTTON", L"Добавить GIF-пони…", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsAddPonies, left + 144, y, 150, 32);
-        CreateSettingsControl(L"BUTTON", L"Открыть библиотеку (165)", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsOpenLibrary, left + 302, y, 170, 32);
-        y += 40;
-
-        CreateSettingsControl(L"BUTTON", L"Папка активных пони", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsOpenPonies, left, y, 170, 32);
-        CreateSettingsControl(L"BUTTON", L"Папка фонов", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsOpenBackgrounds, left + 179, y, 130, 32);
-        CreateSettingsControl(L"BUTTON", L"Все файлы Pony Chaos", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsOpenData, left + 318, y, 175, 32);
-        CreateSettingsControl(L"BUTTON", L"Закрыть", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsClose, left + 502, y, 90, 32);
+        // PAGE 3 — background library, folder scanning and separate Y scaling.
+        settingsBuildPage_ = 2;
+        y = 66;
+        CreateSettingsControl(L"STATIC", L"Выбери встроенный фон или изображение из папки Backgrounds:",
+            SS_LEFT, 0, left, y, 660, 24);
+        y += 30;
+        backgroundCombo_ = CreateSettingsControl(L"COMBOBOX", L"",
+            CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+            kSettingsBackgroundCombo, left, y, 420, 260);
+        CreateSettingsControl(L"BUTTON", L"Обновить список",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsBackgroundRefresh,
+            left + 432, y, 135, 30);
         y += 44;
+        RefreshBackgroundCombo();
+        CreateSettingsControl(L"BUTTON", L"Выбрать файл…",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsBackground,
+            left, y, 135, 32);
+        CreateSettingsControl(L"BUTTON", L"Открыть папку фонов",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsOpenBackgrounds,
+            left + 148, y, 170, 32);
+        y += 48;
+        CreateSettingsControl(L"STATIC", L"Общий масштаб фона:",
+            SS_LEFT, 0, left, y + 4, 170, 24);
+        sceneBackgroundValue_ = CreateSettingsControl(L"STATIC", L"100%",
+            SS_LEFT, 0, left + 175, y + 4, 60, 24);
+        CreateSettingsControl(L"BUTTON", L"−5%", BS_PUSHBUTTON,
+            kSettingsBgDown, left + 245, y, 70, 30);
+        CreateSettingsControl(L"BUTTON", L"+5%", BS_PUSHBUTTON,
+            kSettingsBgUp, left + 321, y, 70, 30);
+        y += 42;
+        CreateSettingsControl(L"STATIC", L"Вертикальная высота фона:",
+            SS_LEFT, 0, left, y + 4, 210, 24);
+        sceneBackgroundHeightValue_ = CreateSettingsControl(L"STATIC", L"100%",
+            SS_LEFT, 0, left + 215, y + 4, 60, 24);
+        CreateSettingsControl(L"BUTTON", L"−5%", BS_PUSHBUTTON,
+            kSettingsBackgroundHeightDown, left + 285, y, 70, 30);
+        CreateSettingsControl(L"BUTTON", L"+5%", BS_PUSHBUTTON,
+            kSettingsBackgroundHeightUp, left + 361, y, 70, 30);
+        y += 42;
+        CreateSettingsControl(L"STATIC",
+            L"Линия земли автоматически следует за изменённой высотой изображения.",
+            SS_LEFT, 0, left, y, 660, 24);
 
-        CreateSettingsControl(L"BUTTON", L"Сохранить FPS", BS_PUSHBUTTON | WS_TABSTOP,
-            kSettingsApply, left, y, 135, 32);
-        CreateSettingsControl(L"STATIC", L"По умолчанию выбран FPS монитора; «Авто» включается отдельно.",
-            SS_LEFT, 0, left + 146, y + 5, 550, 24);
+        // PAGE 4 — user folders live in the directory containing the EXE.
+        settingsBuildPage_ = 3;
+        y = 66;
+        CreateSettingsControl(L"STATIC",
+            L"Пользовательские файлы находятся рядом с PonyChaosDesktop.exe:",
+            SS_LEFT, 0, left, y, 660, 24);
+        y += 34;
+        CreateSettingsControl(L"STATIC", L"Ponies\\   — собственные GIF-анимации",
+            SS_LEFT, 0, left + 8, y, 620, 24);
+        y += 28;
+        CreateSettingsControl(L"STATIC", L"Backgrounds\\   — пользовательские фоны",
+            SS_LEFT, 0, left + 8, y, 620, 24);
+        y += 28;
+        CreateSettingsControl(L"STATIC", L"settings.ini   — настройки приложения",
+            SS_LEFT, 0, left + 8, y, 620, 24);
+        y += 44;
+        CreateSettingsControl(L"BUTTON", L"Добавить GIF-пони…",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsAddPonies,
+            left, y, 170, 32);
+        CreateSettingsControl(L"BUTTON", L"Открыть библиотеку (165)",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsOpenLibrary,
+            left + 182, y, 190, 32);
+        y += 46;
+        CreateSettingsControl(L"BUTTON", L"Папка пользовательских пони",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsOpenPonies,
+            left, y, 210, 32);
+        CreateSettingsControl(L"BUTTON", L"Открыть корневую папку",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsOpenData,
+            left + 222, y, 200, 32);
 
-        SetWindowPos(settingsHwnd_, nullptr, 0, 0, 760, y + 75,
+        settingsBuildPage_ = -1;
+        UpdateSceneSettingsLabels();
+        ShowSettingsPage(0);
+        SetWindowPos(settingsHwnd_, nullptr, 0, 0, 760, 590,
             SWP_NOMOVE | SWP_NOZORDER);
     }
 
@@ -2463,7 +2545,7 @@ private:
         settingsHwnd_ = CreateWindowExW(WS_EX_APPWINDOW, kClassName,
             L"Pony Chaos Desktop — Настройки",
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
-            CW_USEDEFAULT, CW_USEDEFAULT, 620, 280,
+            CW_USEDEFAULT, CW_USEDEFAULT, 760, 590,
             hwnd_, nullptr, instance_, this);
         settingsCreating_ = false;
         if (settingsHwnd_) {
@@ -2507,6 +2589,12 @@ private:
     }
 
     void ChooseCustomBackground() {
+        const auto folder = UserBackgroundDirectoryPath();
+        if (folder.empty()) {
+            MessageBoxW(settingsHwnd_, L"Не удалось открыть папку пользовательских фонов.",
+                kAppName, MB_OK | MB_ICONERROR);
+            return;
+        }
         std::vector<wchar_t> filename(32768, L'\0');
         const wchar_t filter[] =
             L"Изображения (*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif)\0"
@@ -2518,31 +2606,31 @@ private:
         dialog.lpstrFilter = filter;
         dialog.lpstrFile = filename.data();
         dialog.nMaxFile = static_cast<DWORD>(filename.size());
+        dialog.lpstrInitialDir = folder.c_str();
         dialog.lpstrTitle = L"Выбери фоновое изображение";
         dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
         if (!GetOpenFileNameW(&dialog)) return;
 
         const std::filesystem::path source(filename.data());
-        const auto folder = UserBackgroundDirectoryPath();
-        if (folder.empty()) {
-            MessageBoxW(settingsHwnd_, L"Не удалось открыть папку пользовательских фонов.",
-                kAppName, MB_OK | MB_ICONERROR);
-            return;
-        }
-        const auto destination = folder / (L"background" + source.extension().wstring());
+        const auto destination = folder / source.filename();
         std::error_code ec;
-        std::filesystem::copy_file(source, destination,
-            std::filesystem::copy_options::overwrite_existing, ec);
+        if (source.lexically_normal() != destination.lexically_normal()) {
+            std::filesystem::copy_file(source, destination,
+                std::filesystem::copy_options::overwrite_existing, ec);
+        }
         if (ec) {
             MessageBoxW(settingsHwnd_, L"Не удалось скопировать выбранное изображение.",
                 kAppName, MB_OK | MB_ICONERROR);
             return;
         }
         const auto settings = SettingsFilePath();
+        if (settings.empty()) return;
         WritePrivateProfileStringW(L"Background", L"Path",
             destination.c_str(), settings.c_str());
+        RefreshBackgroundCombo();
         AttachToDesktop();
-        MessageBoxW(settingsHwnd_, L"Свой фон применён. Он сохранён отдельно от файлов программы.",
+        MessageBoxW(settingsHwnd_,
+            L"Фон скопирован в папку Backgrounds рядом с программой и применён.",
             kAppName, MB_OK | MB_ICONINFORMATION);
     }
 
@@ -2630,6 +2718,76 @@ private:
         ShellExecuteW(settingsHwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 
+    std::vector<std::filesystem::path> EnumerateBackgrounds() {
+        std::vector<std::filesystem::path> result;
+        const std::array<std::filesystem::path, 2> directories{
+            BackgroundAssetDirectoryPath(), UserBackgroundDirectoryPath()
+        };
+        for (const auto& directory : directories) {
+            std::error_code ec;
+            if (!std::filesystem::is_directory(directory, ec)) continue;
+            for (std::filesystem::directory_iterator it(directory, ec), end;
+                 !ec && it != end; it.increment(ec)) {
+                if (!it->is_regular_file(ec) || !IsSupportedBackgroundFile(it->path())) continue;
+                const auto candidate = it->path().lexically_normal();
+                if (std::find(result.begin(), result.end(), candidate) == result.end()) {
+                    result.push_back(candidate);
+                }
+            }
+        }
+        std::sort(result.begin(), result.end(),
+            [](const auto& a, const auto& b) {
+                return a.filename().wstring() < b.filename().wstring();
+            });
+        return result;
+    }
+
+    void RefreshBackgroundCombo() {
+        if (!backgroundCombo_ || !IsWindow(backgroundCombo_)) return;
+        const auto selectedPath = SelectedPanoramaAssetPath().lexically_normal();
+        backgroundChoices_ = EnumerateBackgrounds();
+        SendMessageW(backgroundCombo_, CB_RESETCONTENT, 0, 0);
+        int selectedIndex = -1;
+        for (size_t i = 0; i < backgroundChoices_.size(); ++i) {
+            const auto& path = backgroundChoices_[i];
+            const std::wstring filename = path.filename().wstring();
+            std::wstring label = filename;
+            if (filename == L"winter.jpg") label = L"Зимний пейзаж — новый";
+            else if (filename == L"phone.png") label = L"Классическая мобильная панорама";
+            const LRESULT index = SendMessageW(backgroundCombo_, CB_ADDSTRING, 0,
+                reinterpret_cast<LPARAM>(label.c_str()));
+            if (index != CB_ERR && index != CB_ERRSPACE) {
+                SendMessageW(backgroundCombo_, CB_SETITEMDATA,
+                    static_cast<WPARAM>(index), static_cast<LPARAM>(i));
+            }
+            auto lhs = path.lexically_normal().wstring();
+            auto rhs = selectedPath.wstring();
+            std::transform(lhs.begin(), lhs.end(), lhs.begin(),
+                [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+            std::transform(rhs.begin(), rhs.end(), rhs.begin(),
+                [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+            if (lhs == rhs) selectedIndex = static_cast<int>(index);
+        }
+        if (selectedIndex < 0 && !backgroundChoices_.empty()) selectedIndex = 0;
+        if (selectedIndex >= 0) {
+            SendMessageW(backgroundCombo_, CB_SETCURSEL,
+                static_cast<WPARAM>(selectedIndex), 0);
+        }
+    }
+
+    void ApplySelectedBackground() {
+        if (!backgroundCombo_) return;
+        const LRESULT selected = SendMessageW(backgroundCombo_, CB_GETCURSEL, 0, 0);
+        if (selected == CB_ERR || selected < 0 ||
+            static_cast<size_t>(selected) >= backgroundChoices_.size()) return;
+        const auto settings = SettingsFilePath();
+        if (settings.empty()) return;
+        const auto& selectedPath = backgroundChoices_[static_cast<size_t>(selected)];
+        WritePrivateProfileStringW(L"Background", L"Path",
+            selectedPath.c_str(), settings.c_str());
+        AttachToDesktop();
+    }
+
     void UpdateSceneSettingsLabels() {
         if (sceneBackgroundValue_) {
             const int value = static_cast<int>(std::lround(
@@ -2640,6 +2798,12 @@ private:
             const int value = static_cast<int>(std::lround(
                 ReadSceneFloatSetting(L"PonyScale", 1.0f, 0.35f, 3.0f) * 100.0f));
             SetWindowTextW(scenePonyValue_, (std::to_wstring(value) + L"%").c_str());
+        }
+        if (sceneBackgroundHeightValue_) {
+            const int value = static_cast<int>(std::lround(
+                ReadSceneFloatSetting(L"BackgroundHeight", 1.0f, 0.5f, 2.0f) * 100.0f));
+            SetWindowTextW(sceneBackgroundHeightValue_,
+                (std::to_wstring(value) + L"%").c_str());
         }
         if (sceneLineValue_) {
             const int value = static_cast<int>(std::lround(
@@ -2659,6 +2823,7 @@ private:
 
     void ResetSceneSettings() {
         WriteSceneFloatSetting(L"BackgroundScale", 1.0f);
+        WriteSceneFloatSetting(L"BackgroundHeight", 1.0f);
         WriteSceneFloatSetting(L"PonyScale", 1.0f);
         WriteSceneFloatSetting(L"GroundOffset", 0.0f);
         UpdateSceneSettingsLabels();
@@ -2728,6 +2893,25 @@ private:
             return 0;
         case WM_COMMAND:
             switch (LOWORD(wp)) {
+            case kSettingsPageDisplay:
+                ShowSettingsPage(0);
+                return 0;
+            case kSettingsPagePonies:
+                ShowSettingsPage(1);
+                return 0;
+            case kSettingsPageBackgrounds:
+                ShowSettingsPage(2);
+                return 0;
+            case kSettingsPageFolders:
+                ShowSettingsPage(3);
+                return 0;
+            case kSettingsBackgroundCombo:
+                if (HIWORD(wp) == CBN_DROPDOWN) RefreshBackgroundCombo();
+                else if (HIWORD(wp) == CBN_SELCHANGE) ApplySelectedBackground();
+                return 0;
+            case kSettingsBackgroundRefresh:
+                RefreshBackgroundCombo();
+                return 0;
             case kSettingsApply:
                 ApplyMonitorSettings();
                 return 0;
@@ -2773,6 +2957,12 @@ private:
             case kSettingsBgUp:
                 AdjustSceneSetting(L"BackgroundScale", 0.05f, 1.0f, 0.5f, 3.0f);
                 return 0;
+            case kSettingsBackgroundHeightDown:
+                AdjustSceneSetting(L"BackgroundHeight", -0.05f, 1.0f, 0.5f, 2.0f);
+                return 0;
+            case kSettingsBackgroundHeightUp:
+                AdjustSceneSetting(L"BackgroundHeight", 0.05f, 1.0f, 0.5f, 2.0f);
+                return 0;
             case kSettingsPonyDown:
                 AdjustSceneSetting(L"PonyScale", -0.05f, 1.0f, 0.35f, 3.0f);
                 return 0;
@@ -2804,8 +2994,13 @@ private:
             showFpsCheckbox_ = nullptr;
             fpsColorButton_ = nullptr;
             sceneBackgroundValue_ = nullptr;
+            sceneBackgroundHeightValue_ = nullptr;
             scenePonyValue_ = nullptr;
             sceneLineValue_ = nullptr;
+            backgroundCombo_ = nullptr;
+            backgroundChoices_.clear();
+            for (auto& page : settingsPageControls_) page.clear();
+            settingsPageButtons_.fill(nullptr);
             snowCheckbox_ = nullptr;
             ponyCountCombo_ = nullptr;
             ponyTimerCombo_ = nullptr;
@@ -2864,8 +3059,15 @@ private:
     HWND showFpsCheckbox_ = nullptr;
     HWND fpsColorButton_ = nullptr;
     HWND sceneBackgroundValue_ = nullptr;
+    HWND sceneBackgroundHeightValue_ = nullptr;
     HWND scenePonyValue_ = nullptr;
     HWND sceneLineValue_ = nullptr;
+    HWND backgroundCombo_ = nullptr;
+    std::vector<std::filesystem::path> backgroundChoices_;
+    std::array<std::vector<HWND>, 4> settingsPageControls_;
+    std::array<HWND, 4> settingsPageButtons_{};
+    int settingsBuildPage_ = -1;
+    int settingsCurrentPage_ = 0;
     HWND snowCheckbox_ = nullptr;
     HWND ponyCountCombo_ = nullptr;
     HWND ponyTimerCombo_ = nullptr;

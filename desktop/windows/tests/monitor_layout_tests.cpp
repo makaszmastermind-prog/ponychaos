@@ -2,9 +2,11 @@
 #include "pony_selection.h"
 #include "scene_motion.h"
 #include "ground_line.h"
+#include "scene_timing.h"
 
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 
 namespace {
 void Require(bool condition, const char* message) {
@@ -122,6 +124,23 @@ int main() {
     Require(std::fabs(PonyDetectGroundLineFraction(
                 groundSamples, std::vector<float>{ 0.5f }, 0.905f, 0.5f) - 0.905f) < 0.0001f,
             "invalid ground samples must keep the fallback baseline");
+
+    Require(PonyTimerEpoch(0.0, 300U) == 0U,
+            "shared pony timer must begin in epoch zero");
+    Require(PonyTimerEpoch(299.999, 300U) == 0U,
+            "pony lineup must stay unchanged until the five-minute boundary");
+    Require(PonyTimerEpoch(300.0, 300U) == 1U,
+            "the whole pony lineup must advance at exactly five minutes");
+    Require(PonyTimerEpoch(599.999, 300U) == 1U,
+            "pony lineup must remain in the same epoch before ten minutes");
+    Require(PonyTimerEpoch(600.0, 300U) == 2U,
+            "the whole pony lineup must advance together at ten minutes");
+    Require(PonyTimerEpoch(-1.0, 300U) == 0U,
+            "negative elapsed time must not advance the pony timer");
+    Require(PonyTimerEpoch(300.0, 0U) == 0U,
+            "a zero timer interval must be treated as epoch zero");
+    Require(PonyTimerEpoch(std::numeric_limits<double>::quiet_NaN(), 300U) == 0U,
+            "non-finite elapsed time must not advance the pony timer");
 
     return 0;
 }
