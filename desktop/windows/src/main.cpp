@@ -90,6 +90,8 @@ constexpr int kSettingsBackgroundCombo = 3026;
 constexpr int kSettingsBackgroundHeightDown = 3027;
 constexpr int kSettingsBackgroundHeightUp = 3028;
 constexpr int kSettingsBackgroundRefresh = 3029;
+constexpr int kSettingsCopyBackgroundProfile = 3030;
+constexpr wchar_t kSettingsPageProperty[] = L"PonyChaosSettingsPage";
 constexpr UINT kFpsNotConfigured = std::numeric_limits<UINT>::max();
 constexpr int kDebugEditY = 2101;
 constexpr int kDebugUp = 2102;
@@ -167,11 +169,10 @@ std::filesystem::path BackgroundAssetDirectoryPath() {
 }
 
 std::filesystem::path PanoramaAssetPath() {
-    // The Windows package carries only the two user-supplied images in the
-    // adjacent Backgrounds folder. Prefer the winter artwork; keep the
-    // original mobile panorama as the second built-in choice.
+    // The user-supplied winter image is the default. The former mobile
+    // panorama remains available as a separate selectable background.
     const auto backgrounds = ApplicationRootDirectoryPath() / L"Backgrounds";
-    const auto winter = backgrounds / L"winter_pixel_art_seamless_no_sky_stars.png";
+    const auto winter = backgrounds / L"winter_pixel_art_seamless_no_sky_stars.jpg";
     const auto panorama = backgrounds / L"panorama.png";
     std::error_code ec;
     if (std::filesystem::is_regular_file(winter, ec)) return winter;
@@ -266,15 +267,65 @@ std::filesystem::path SelectedPanoramaAssetPath() {
     const auto settings = SettingsFilePath();
     if (!settings.empty()) {
         wchar_t value[32768]{};
+        wchar_t marker[16]{};
         GetPrivateProfileStringW(L"Background", L"Path", L"", value,
             static_cast<DWORD>(std::size(value)), settings.c_str());
-        if (value[0] != L'\0') {
-            const std::filesystem::path custom(value);
-            std::error_code ec;
-            if (std::filesystem::is_regular_file(custom, ec)) return custom;
+        GetPrivateProfileStringW(L"Background", L"WinterDefaultApplied", L"0",
+            marker, static_cast<DWORD>(std::size(marker)), settings.c_str());
+
+        const std::filesystem::path selected(value);
+        std::error_code ec;
+        const bool selectedExists = value[0] != L'\0' &&
+            std::filesystem::is_regular_file(selected, ec);
+        const auto winter = ApplicationRootDirectoryPath() / L"Backgrounds" /
+            L"winter_pixel_art_seamless_no_sky_stars.jpg";
+        ec.clear();
+        const bool winterExists = std::filesystem::is_regular_file(winter, ec);
+        if (marker[0] != L'1') {
+            const bool shouldUseWinter = !selectedExists ||
+                selected.filename() == L"panorama.png";
+            if (winterExists && shouldUseWinter) {
+                WritePrivateProfileStringW(L"Background", L"Path",
+                    winter.c_str(), settings.c_str());
+                WritePrivateProfileStringW(L"Background", L"WinterDefaultApplied",
+                    L"1", settings.c_str());
+                return winter;
+            }
+            if (selectedExists) {
+                WritePrivateProfileStringW(L"Background", L"WinterDefaultApplied",
+                    L"1", settings.c_str());
+                return selected;
+            }
         }
+        if (selectedExists) return selected;
     }
     return PanoramaAssetPath();
+}
+
+std::wstring BackgroundProfileSection(const std::filesystem::path& path) {
+    // Stable short INI section derived from the background filename.
+    const std::wstring filename = path.filename().wstring();
+    unsigned long long hash = 1469598103934665603ULL;
+    for (wchar_t ch : filename) {
+        const unsigned int value = static_cast<unsigned int>(std::towlower(ch));
+        for (unsigned int shift = 0; shift < sizeof(wchar_t) * 8U; shift += 8U) {
+            hash ^= static_cast<unsigned long long>((value >> shift) & 0xFFU);
+            hash *= 1099511628211ULL;
+        }
+    }
+    std::wostringstream section;
+    section << L"Background_" << std::hex << std::setw(16) << std::setfill(L'0') << hash;
+    return section.str();
+}
+
+std::wstring SceneFloatSectionForKey(const wchar_t* key) {
+    if (key && (std::wcscmp(key, L"BackgroundScale") == 0 ||
+                std::wcscmp(key, L"BackgroundHeight") == 0 ||
+                std::wcscmp(key, L"GroundOffset") == 0)) {
+        const auto active = SelectedPanoramaAssetPath();
+        if (!active.empty()) return BackgroundProfileSection(active);
+    }
+    return L"Scene";
 }
 
 bool IsSupportedBackgroundFile(const std::filesystem::path& path) {
@@ -330,9 +381,17 @@ float ReadSceneFloatSetting(const wchar_t* key, float fallback,
                             float minimum, float maximum) {
     const auto settings = SettingsFilePath();
     if (settings.empty()) return fallback;
+    const std::wstring section = SceneFloatSectionForKey(key);
     wchar_t raw[64]{};
-    if (GetPrivateProfileStringW(L"Scene", key, L"", raw,
-            static_cast<DWORD>(std::size(raw)), settings.c_str()) == 0) return fallback;
+    DWORD length = GetPrivateProfileStringW(section.c_str(), key, L"", raw,
+        static_cast<DWORD>(std::size(raw)), settings.c_str());
+    // Existing v0.1.18 settings migrate as fallback until this background
+    // receives its own calibration values.
+    if (length == 0 && section != L"Scene") {
+        length = GetPrivateProfileStringW(L"Scene", key, L"", raw,
+            static_cast<DWORD>(std::size(raw)), settings.c_str());
+    }
+    if (length == 0) return fallback;
     wchar_t* end = nullptr;
     const float parsed = std::wcstof(raw, &end);
     if (end == raw || !std::isfinite(parsed)) return fallback;
@@ -344,7 +403,8 @@ void WriteSceneFloatSetting(const wchar_t* key, float value) {
     if (settings.empty()) return;
     std::wostringstream out;
     out << std::fixed << std::setprecision(3) << value;
-    WritePrivateProfileStringW(L"Scene", key, out.str().c_str(), settings.c_str());
+    const std::wstring section = SceneFloatSectionForKey(key);
+    WritePrivateProfileStringW(section.c_str(), key, out.str().c_str(), settings.c_str());
 }
 
 void WriteShowFpsSetting(bool enabled) {
@@ -683,6 +743,13 @@ public:
             -static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)),
             static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)));
 
+        std::wstring backgroundFilename = panoramaPath.filename().wstring();
+        std::transform(backgroundFilename.begin(), backgroundFilename.end(),
+            backgroundFilename.begin(),
+            [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+        panoramaScrollEnabled_ =
+            backgroundFilename == L"winter_pixel_art_seamless_no_sky_stars.jpg" ||
+            backgroundFilename == L"panorama.png";
         LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
         LoadPanorama(panoramaPath);
         const auto ponyDirectory = assetDirectory / L"pony-library";
@@ -1258,22 +1325,39 @@ private:
             artHeight / static_cast<float>(panoramaHeight_);
     }
 
-    void DrawPanorama(D2D1_SIZE_F s, float) {
+    void DrawPanorama(D2D1_SIZE_F s, float seconds) {
         if (!panoramaBitmap_ || panoramaWidth_ == 0 || panoramaHeight_ == 0) return;
         const float artHeight = PanoramaHeight(s);
         const float artWidth = s.width * debugBackgroundScale_;
         if (artHeight <= 0.0f || artWidth <= 0.0f) return;
-        // Draw one complete image. Do not tile normal photographs or create
-        // visible panorama seams.
-        const float left = (s.width - artWidth) * 0.5f;
         const float top = s.height - artHeight;
-        const D2D1_RECT_F destination = D2D1::RectF(
-            left, top, left + artWidth, s.height);
         const D2D1_RECT_F source = D2D1::RectF(
             0.0f, 0.0f, static_cast<float>(panoramaWidth_),
             static_cast<float>(panoramaHeight_));
-        target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
-            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+
+        // Scroll only the two supplied seamless panoramas. Custom photos stay static.
+        if (!panoramaScrollEnabled_) {
+            const float left = (s.width - artWidth) * 0.5f;
+            const D2D1_RECT_F destination = D2D1::RectF(
+                left, top, left + artWidth, s.height);
+            target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+            return;
+        }
+
+        const float loopWidth = artWidth * 2.0f;
+        const float offset = PonyPositiveLoopOffset(seconds, 38.0f, loopWidth);
+        const int firstTile = static_cast<int>(std::floor(-offset / artWidth)) - 1;
+        const int lastTile = static_cast<int>(
+            std::ceil((s.width - offset) / artWidth)) + 1;
+        for (int tileIndex = firstTile; tileIndex <= lastTile; ++tileIndex) {
+            const float left = std::round(tileIndex * artWidth + offset);
+            const float right = std::round((tileIndex + 1) * artWidth + offset);
+            const D2D1_RECT_F destination = D2D1::RectF(
+                left - 1.0f, top, right + 1.0f, s.height);
+            target_->DrawBitmap(panoramaBitmap_.Get(), &destination, 1.0f,
+                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
+        }
     }
 
     void DrawFallingSnow(D2D1_SIZE_F s, float seconds) {
@@ -1474,10 +1558,11 @@ private:
     bool snowEnabled_ = true;
     bool calibrationLineVisible_ = false;
     int ponyCountSetting_ = 0;
-    UINT ponySwitchSeconds_ = 45;
+    UINT ponySwitchSeconds_ = 300;
     D2D1_COLOR_F fpsColor_ = C(255, 224, 72);
     D2D1_COLOR_F panoramaTopColor_ = C(10, 23, 101);
     float panoramaGroundLineFraction_ = 0.905f;
+    bool panoramaScrollEnabled_ = false;
 };
 
 class App {
@@ -2183,7 +2268,7 @@ private:
 
             LogDesktopDiagnostic(L"Monitor surface accepted: " +
                 RectText(actualScreen) + L" fps=" + std::to_wstring(current->fps));
-            current->startTime = GetTickCount64();
+            current->startTime = startTime_;
             ConfigureSurfaceTimer(*current);
         }
 
@@ -2250,31 +2335,39 @@ private:
 
     void ShowSettingsPage(int page) {
         settingsCurrentPage_ = std::clamp(page, 0, 3);
-        for (size_t group = 0; group < settingsPageControls_.size(); ++group) {
-            const int visibility = static_cast<int>(group) == settingsCurrentPage_
-                ? SW_SHOW : SW_HIDE;
-            for (const HWND control : settingsPageControls_[group]) {
-                if (control && IsWindow(control)) ShowWindow(control, visibility);
-            }
+        // Enumerate tagged child controls directly so page switches cannot
+        // leave stale or overlapping controls visible.
+        for (HWND control = GetWindow(settingsHwnd_, GW_CHILD);
+             control; control = GetWindow(control, GW_HWNDNEXT)) {
+            const HANDLE tag = GetPropW(control, kSettingsPageProperty);
+            if (!tag) continue;
+            const int controlPage =
+                static_cast<int>(reinterpret_cast<INT_PTR>(tag)) - 1;
+            ShowWindow(control, controlPage == settingsCurrentPage_ ? SW_SHOW : SW_HIDE);
+        }
+        for (size_t group = 0; group < settingsPageButtons_.size(); ++group) {
             if (settingsPageButtons_[group]) {
                 EnableWindow(settingsPageButtons_[group],
                     static_cast<int>(group) != settingsCurrentPage_);
             }
         }
+        InvalidateRect(settingsHwnd_, nullptr, TRUE);
+        UpdateWindow(settingsHwnd_);
     }
 
     HWND CreateSettingsControl(LPCWSTR className, LPCWSTR caption, DWORD style,
                                int id, int x, int y, int width, int height) {
         HWND control = CreateWindowExW(0, className, caption,
-            WS_CHILD | WS_VISIBLE | style, x, y, width, height,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style, x, y, width, height,
             settingsHwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
             instance_, nullptr);
         if (control) {
             SendMessageW(control, WM_SETFONT,
                 reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-            if (settingsBuildPage_ >= 0 &&
-                static_cast<size_t>(settingsBuildPage_) < settingsPageControls_.size()) {
-                settingsPageControls_[static_cast<size_t>(settingsBuildPage_)].push_back(control);
+            if (settingsBuildPage_ >= 0 && settingsBuildPage_ < 4) {
+                SetPropW(control, kSettingsPageProperty,
+                    reinterpret_cast<HANDLE>(static_cast<INT_PTR>(settingsBuildPage_ + 1)));
+                if (settingsBuildPage_ != settingsCurrentPage_) ShowWindow(control, SW_HIDE);
             }
         }
         return control;
@@ -2282,7 +2375,6 @@ private:
 
     void CreateSettingsControls() {
         fpsComboBoxes_.clear();
-        for (auto& page : settingsPageControls_) page.clear();
         settingsBuildPage_ = -1;
         constexpr int left = 18;
 
@@ -2498,6 +2590,11 @@ private:
         CreateSettingsControl(L"STATIC",
             L"Линия земли автоматически следует за изменённой высотой изображения.",
             SS_LEFT, 0, left, y, 660, 24);
+        y += 34;
+        copyBackgroundProfileButton_ = CreateSettingsControl(L"BUTTON",
+            L"Скопировать настройки этого фона",
+            BS_PUSHBUTTON | WS_TABSTOP, kSettingsCopyBackgroundProfile,
+            left, y, 260, 32);
 
         // PAGE 4 — user folders live in the directory containing the EXE.
         settingsBuildPage_ = 3;
@@ -2545,7 +2642,7 @@ private:
         settingsCreating_ = true;
         settingsHwnd_ = CreateWindowExW(WS_EX_APPWINDOW, kClassName,
             L"Pony Chaos Desktop — Настройки",
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
             CW_USEDEFAULT, CW_USEDEFAULT, 760, 590,
             hwnd_, nullptr, instance_, this);
         settingsCreating_ = false;
@@ -2646,8 +2743,10 @@ private:
         dialog.nMaxFile = static_cast<DWORD>(buffer.size());
         dialog.lpstrTitle = L"Добавить одну или несколько GIF-анимаций пони";
         const auto libraryDirectory = PonyLibraryDirectoryPath();
-        dialog.lpstrInitialDir = std::filesystem::exists(libraryDirectory)
-            ? libraryDirectory.c_str() : UserPonyDirectoryPath().c_str();
+        const auto userDirectory = UserPonyDirectoryPath();
+        const auto initialDirectory = std::filesystem::exists(libraryDirectory)
+            ? libraryDirectory : userDirectory;
+        dialog.lpstrInitialDir = initialDirectory.c_str();
         dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
             OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_NOCHANGEDIR;
         if (!GetOpenFileNameW(&dialog)) return;
@@ -2690,7 +2789,7 @@ private:
         }
         if (copied > 0) AttachToDesktop();
         const std::wstring message = L"Добавлено GIF-файлов: " + std::to_wstring(copied) +
-            L". Активные пони сохранены в Документы\\Pony Chaos\\Ponies.";
+            L". Файлы сохранены в " + UserPonyDirectoryPath().wstring() + L".";
         MessageBoxW(settingsHwnd_, message.c_str(), kAppName, MB_OK | MB_ICONINFORMATION);
     }
 
@@ -2753,7 +2852,7 @@ private:
             const auto& path = backgroundChoices_[i];
             const std::wstring filename = path.filename().wstring();
             std::wstring label = filename;
-            if (filename == L"winter_pixel_art_seamless_no_sky_stars.png") {
+            if (filename == L"winter_pixel_art_seamless_no_sky_stars.jpg") {
                 label = L"Зимний пейзаж — основной";
             } else if (filename == L"panorama.png") {
                 label = L"Старая мобильная панорама";
@@ -2789,7 +2888,44 @@ private:
         const auto& selectedPath = backgroundChoices_[static_cast<size_t>(selected)];
         WritePrivateProfileStringW(L"Background", L"Path",
             selectedPath.c_str(), settings.c_str());
+        WritePrivateProfileStringW(L"Background", L"WinterDefaultApplied",
+            L"1", settings.c_str());
+        UpdateSceneSettingsLabels();
+        if (copyBackgroundProfileButton_) {
+            SetWindowTextW(copyBackgroundProfileButton_, L"Скопировать настройки этого фона");
+        }
         AttachToDesktop();
+    }
+
+    void CopyBackgroundProfile() {
+        const auto background = SelectedPanoramaAssetPath();
+        const std::wstring section = BackgroundProfileSection(background);
+        std::wostringstream out;
+        out << L"; Pony Chaos Desktop 0.1.19 background calibration\n";
+        out << L"; Background file: " << background.filename().wstring() << L"\n";
+        out << L"[" << section << L"]\n";
+        out << std::fixed << std::setprecision(3);
+        out << L"BackgroundScale="
+            << ReadSceneFloatSetting(L"BackgroundScale", 1.0f, 0.5f, 3.0f) << L"\n";
+        out << L"BackgroundHeight="
+            << ReadSceneFloatSetting(L"BackgroundHeight", 1.0f, 0.5f, 2.0f) << L"\n";
+        out << L"GroundOffset="
+            << ReadSceneFloatSetting(L"GroundOffset", 0.0f, -682.0f, 682.0f) << L"\n";
+        out << L"\n[Scene]\n";
+        out << L"PonyScale="
+            << ReadSceneFloatSetting(L"PonyScale", 1.0f, 0.35f, 3.0f) << L"\n";
+        out << L"PonyCount=" << ReadSceneIntSetting(L"PonyCount", 0, 0, 24) << L"\n";
+        out << L"PonySwitchSeconds="
+            << ReadSceneIntSetting(L"PonySwitchSeconds", 300, 5, 3600) << L"\n";
+        out << L"SnowEnabled=" << (ReadSnowEnabledSetting() ? 1 : 0) << L"\n";
+        out << L"CalibrationLine="
+            << (ReadCalibrationLineEnabledSetting() ? 1 : 0) << L"\n";
+
+        const bool copied = CopyUnicodeText(settingsHwnd_, out.str());
+        if (copyBackgroundProfileButton_) {
+            SetWindowTextW(copyBackgroundProfileButton_,
+                copied ? L"Профиль скопирован" : L"Не удалось скопировать");
+        }
     }
 
     void UpdateSceneSettingsLabels() {
@@ -2916,6 +3052,9 @@ private:
             case kSettingsBackgroundRefresh:
                 RefreshBackgroundCombo();
                 return 0;
+            case kSettingsCopyBackgroundProfile:
+                CopyBackgroundProfile();
+                return 0;
             case kSettingsApply:
                 ApplyMonitorSettings();
                 return 0;
@@ -3002,9 +3141,9 @@ private:
             scenePonyValue_ = nullptr;
             sceneLineValue_ = nullptr;
             backgroundCombo_ = nullptr;
+            copyBackgroundProfileButton_ = nullptr;
             backgroundChoices_.clear();
-            for (auto& page : settingsPageControls_) page.clear();
-            settingsPageButtons_.fill(nullptr);
+                settingsPageButtons_.fill(nullptr);
             snowCheckbox_ = nullptr;
             ponyCountCombo_ = nullptr;
             ponyTimerCombo_ = nullptr;
@@ -3067,8 +3206,8 @@ private:
     HWND scenePonyValue_ = nullptr;
     HWND sceneLineValue_ = nullptr;
     HWND backgroundCombo_ = nullptr;
+    HWND copyBackgroundProfileButton_ = nullptr;
     std::vector<std::filesystem::path> backgroundChoices_;
-    std::array<std::vector<HWND>, 4> settingsPageControls_;
     std::array<HWND, 4> settingsPageButtons_{};
     int settingsBuildPage_ = -1;
     int settingsCurrentPage_ = 0;
