@@ -10,7 +10,7 @@ inline float PonyDetectGroundLineFraction(
     const std::vector<float>& rowLuminance,
     const std::vector<float>& rowFractions,
     float fallbackFraction = 0.905f,
-    float minimumDelta = 2.0f) {
+    float minimumDelta = 0.5f) {
     if (rowLuminance.size() < 2 ||
         rowLuminance.size() != rowFractions.size()) {
         return fallbackFraction;

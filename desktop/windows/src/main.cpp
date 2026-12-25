@@ -912,7 +912,7 @@ private:
                     static_cast<float>(panoramaHeight_));
             }
             panoramaGroundLineFraction_ = PonyDetectGroundLineFraction(
-                rowLuminance, rowFractions, 0.905f, 2.0f);
+                rowLuminance, rowFractions, 0.905f, 0.5f);
             LogDesktopDiagnostic(L"Detected panorama ground line: " +
                 std::to_wstring(panoramaGroundLineFraction_ * 100.0f) + L"%.");
         }
