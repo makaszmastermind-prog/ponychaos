@@ -67,6 +67,10 @@ int main() {
     const float offsetTwoSeconds = PonyPositiveLoopOffset(2.0f, 64.0f, 4000.0f);
     Require(offsetOneSecond == 64.0f && offsetTwoSeconds == 128.0f,
             "panorama offset must increase to the right");
+    const float winterPanoramaOffset =
+        PonyPositiveLoopOffset(1.0f, 38.0f, 4096.0f);
+    Require(winterPanoramaOffset == 38.0f,
+            "the supplied winter and mobile panoramas must move at the configured speed");
     const float wrappedOffset = PonyPositiveLoopOffset(63.0f, 64.0f, 4000.0f);
     Require(wrappedOffset >= 0.0f && wrappedOffset < 4000.0f,
             "panorama offset must wrap inside the mirrored pair");
