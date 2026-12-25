@@ -229,7 +229,7 @@ UINT ReadDisplayFpsSetting(const std::wstring& deviceName) {
     }
     wchar_t* end = nullptr;
     const unsigned long value = std::wcstoul(raw, &end, 10);
-    if (end == raw || (end && *end != L'\\0') || value > 240UL) {
+    if (end == raw || (end && *end != L'\0') || value > 240UL) {
         return kFpsNotConfigured;
     }
     if (value == 0UL) return 0U; // Explicitly selected Auto mode.

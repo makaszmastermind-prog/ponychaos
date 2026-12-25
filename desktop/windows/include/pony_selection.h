@@ -11,7 +11,7 @@ inline std::vector<std::size_t> PonyUniqueSpriteIndices(
     std::size_t spriteCount) {
     std::vector<std::size_t> result;
     if (spriteCount == 0) return result;
-    result.reserve(std::min(candidates.size(), spriteCount));
+    result.reserve((std::min)(candidates.size(), spriteCount));
 
     for (const std::size_t candidate : candidates) {
         if (result.size() >= spriteCount) break;
