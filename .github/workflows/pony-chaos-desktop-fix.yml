@@ -43,7 +43,7 @@ jobs:
 
       - name: Package portable app with both original backgrounds and all 165 ponies
         id: package
-        if: hashFiles('desktop/windows/assets/backgrounds/winter.jpg') != '' && hashFiles('desktop/windows/assets/backgrounds/phone.png') != ''
+        if: hashFiles('desktop/windows/assets/backgrounds/winter.png') != '' && hashFiles('desktop/windows/assets/backgrounds/phone.png') != ''
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -81,7 +81,7 @@ jobs:
           root = Path("Pony-Chaos-Desktop-v0.1.18-Windows-x64")
           backgrounds = root / "assets" / "backgrounds"
           checks = {
-              "winter.jpg": ("JPEG", (2048, 768)),
+              "winter.png": ("PNG", (2048, 768)),
               "phone.png": ("PNG", (1920, 512)),
           }
           for filename, (expected_format, expected_size) in checks.items():
@@ -106,9 +106,9 @@ jobs:
           Compress-Archive -Path "$package/*" -DestinationPath "$package.zip" -Force
 
       - name: Note that the portable ZIP is waiting for the winter source asset
-        if: hashFiles('desktop/windows/assets/backgrounds/winter.jpg') == ''
+        if: hashFiles('desktop/windows/assets/backgrounds/winter.png') == ''
         shell: pwsh
-        run: Write-Host "Compilation and tests passed. ZIP is intentionally not produced until the supplied winter.jpg is added."
+        run: Write-Host "Compilation and tests passed. ZIP is intentionally not produced until the supplied winter.png is added."
 
       - name: Upload Windows ZIP
         if: steps.package.outcome == 'success'

@@ -17,10 +17,10 @@
 
 Встроенная пара изображений:
 
-- `assets/backgrounds/winter.jpg` — предоставленный зимний пиксельный пейзаж, основной фон.
+- `assets/backgrounds/winter.png` — предоставленный зимний пиксельный пейзаж, основной фон.
 - `assets/backgrounds/phone.png` — исходная панорама мобильной версии, альтернативный вариант.
 
-Пользовательские изображения можно просто положить в папку `Backgrounds` рядом с EXE и выбрать на странице «Фоны». Поддерживаются PNG, JPG, JPEG, BMP, WebP и GIF.
+Пользовательские изображения можно просто положить в папку `Backgrounds` рядом с EXE и выбрать на странице «Фоны». Поддерживаются PNG, JPG, PNG, BMP, WebP и GIF.
 
 ## Portable-папки
 
@@ -33,7 +33,7 @@ Pony-Chaos-Desktop-v0.1.18-Windows-x64/
   Ponies/
   assets/
     backgrounds/
-      winter.jpg
+      winter.png
       phone.png
     pony-library/
 ```
