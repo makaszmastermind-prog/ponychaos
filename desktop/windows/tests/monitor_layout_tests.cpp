@@ -1,4 +1,5 @@
 #include "monitor_layout.h"
+#include "pony_selection.h"
 #include "scene_motion.h"
 
 #include <cstdlib>
@@ -87,5 +88,23 @@ int main() {
             "upper monitor surface must match its physical monitor bounds");
     Require(PonySameRect(laptopChild, laptop),
             "lower monitor surface must match its physical monitor bounds");
+
+    // Random candidate collisions must never show the same pony twice on one
+    // display while enough distinct animations are loaded.
+    const std::vector<std::size_t> repeatedCandidates{ 7, 7, 7, 2, 7, 2 };
+    const auto uniqueSelection = PonyUniqueSpriteIndices(repeatedCandidates, 4);
+    Require(uniqueSelection.size() == 4,
+            "unique pony selector must return as many sprites as available");
+    for (std::size_t i = 0; i < uniqueSelection.size(); ++i) {
+        Require(uniqueSelection[i] < 4,
+                "unique pony selector must keep every index in range");
+        for (std::size_t j = i + 1; j < uniqueSelection.size(); ++j) {
+            Require(uniqueSelection[i] != uniqueSelection[j],
+                    "visible pony selection must not contain duplicates");
+        }
+    }
+    Require(PonyUniqueSpriteIndices(repeatedCandidates, 0).empty(),
+            "empty pony library must return an empty selection");
+
     return 0;
 }

@@ -8,8 +8,12 @@ on:
       - "desktop/windows-live-wallpaper-0.1.13-debug"
       - "desktop/windows-live-wallpaper-0.1.13-fps-monitor"
       - "desktop/windows-live-wallpaper-0.1.13-settings"
+      - "desktop/windows-live-wallpaper-0.1.15-complete-customization"
+      - "desktop/windows-live-wallpaper-0.1.16-adaptive-background-unique-ponies"
     paths:
       - "desktop/windows/**"
+      - "app/src/main/assets/ponies/**"
+      - "tools/audit_pony_library.py"
       - ".github/workflows/pony-chaos-desktop-fix.yml"
   workflow_dispatch:
 
@@ -24,71 +28,100 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Configure CMake
         run: cmake -S desktop/windows -B desktop/windows/build -A x64
 
       - name: Build Release
         run: cmake --build desktop/windows/build --config Release
 
-      - name: Run monitor layout tests
+      - name: Run monitor and pony-selection tests
         run: ctest --test-dir desktop/windows/build -C Release --output-on-failure
 
-      - name: Package portable app
+      - name: Install asset audit dependency
+        run: python -m pip install --disable-pip-version-check Pillow
+
+      - name: Audit the Android and Windows pony libraries
+        run: python tools/audit_pony_library.py
+
+      - name: Package portable app with original full-resolution panorama and all 165 ponies
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $exe = Get-ChildItem -Path "desktop/windows/build" -Filter "PonyChaosDesktop.exe" -File -Recurse | Select-Object -First 1
           if (-not $exe) {
             throw "PonyChaosDesktop.exe was not produced by the CMake build."
           }
 
-          # CI packages a validated placeholder; the release ZIP is post-processed with the user's original full-resolution panorama.
-          $background = "app/src/main/assets/backgrounds/tabun_header_bg_1920x512.png"
-          if (-not (Test-Path $background)) {
-            throw "Build-time fallback panorama is missing: $background"
+          $sourcePanorama = "desktop/windows/assets/winter_pixel_art_seamless_no_sky_stars.webp"
+          $ponyLibrary = "desktop/windows/assets/pony-library"
+          if (-not (Test-Path $sourcePanorama)) {
+            throw "Original panorama is missing: $sourcePanorama"
+          }
+          if (-not (Test-Path $ponyLibrary)) {
+            throw "Canonical pony library is missing: $ponyLibrary"
           }
 
-          $ponyNames = @("pony31.gif", "pony2.gif", "pony10.gif", "pony20.gif", "pony25.gif", "pony30.gif", "pony5.gif")
-          $package = "Pony-Chaos-Desktop-v0.1.13-Windows-x64"
-          New-Item -ItemType Directory -Force -Path "$package/assets/ponies" | Out-Null
+          $package = "Pony-Chaos-Desktop-v0.1.16-Windows-x64"
+          New-Item -ItemType Directory -Force -Path "$package/assets/pony-library" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
-          Copy-Item $background "$package/assets/panorama.png"
-          foreach ($ponyName in $ponyNames) {
-            $ponyPath = "app/src/main/assets/ponies/$ponyName"
-            if (-not (Test-Path $ponyPath)) {
-              throw "Required pony GIF was not found: $ponyPath"
-            }
-            Copy-Item $ponyPath "$package/assets/ponies/$ponyName"
-          }
+
+          # Decode the supplied WebP and write a lossless PNG without resizing,
+          # cropping, recolouring, or applying filters.
+          @'
+          from pathlib import Path
+          from PIL import Image
+          source = Path("desktop/windows/assets/winter_pixel_art_seamless_no_sky_stars.webp")
+          destination = Path("Pony-Chaos-Desktop-v0.1.16-Windows-x64/assets/panorama.png")
+          with Image.open(source) as image:
+              image.load()
+              original_size = image.size
+              image.convert("RGBA").save(destination, format="PNG", optimize=False)
+          with Image.open(destination) as check:
+              assert check.format == "PNG"
+              assert check.size == original_size, (check.size, original_size)
+              check.verify()
+          print(f"Packaged the original panorama at {original_size[0]}x{original_size[1]} without resizing")
+          '@ | python -
+
+          Copy-Item "$ponyLibrary\*" "$package/assets/pony-library" -Recurse -Force
           Copy-Item "desktop/windows/README.md" "$package/README.md"
           @'
           @echo off
           cd /d "%~dp0"
-          start "" "%~dp0PonyChaosDesktop.exe" --debug
-          '@ | Set-Content -Encoding Ascii "$package/PonyChaosDesktop-Debug.bat"
+          start "" "%~dp0PonyChaosDesktop.exe"
+          '@ | Set-Content -Encoding Ascii "$package/Start-Pony-Chaos.bat"
+
           python -m pip install --disable-pip-version-check Pillow
           @'
           from pathlib import Path
           from PIL import Image
-          root = Path(r"Pony-Chaos-Desktop-v0.1.13-Windows-x64")
-          panorama = root / "assets" / "panorama.png"
-          with Image.open(panorama) as img:
+          root = Path("Pony-Chaos-Desktop-v0.1.16-Windows-x64")
+          background = root / "assets" / "panorama.png"
+          with Image.open(background) as img:
               assert img.format == "PNG" and img.width > 0 and img.height > 0, img.size
               img.verify()
-          gifs = sorted((root / "assets" / "ponies").glob("*.gif"))
-          assert len(gifs) == 7, f"expected 7 pony GIFs, found {len(gifs)}"
-          for path in gifs:
+          ponies = sorted((root / "assets" / "pony-library").glob("*.gif"))
+          assert len(ponies) == 165, f"expected 165 bundled ponies, found {len(ponies)}"
+          for path in ponies:
               with Image.open(path) as img:
                   assert img.format == "GIF" and getattr(img, "n_frames", 1) > 0
-                  img.seek(0)
-                  img.convert("RGBA").load()
-          print(f"Validated panorama PNG and {len(gifs)} decodable pony GIFs")
+                  for frame in range(img.n_frames):
+                      img.seek(frame)
+                      img.convert("RGBA").load()
+          print(f"Portable package contains a valid panorama and {len(ponies)} fully decodable pony GIFs")
           '@ | python -
+
           Compress-Archive -Path "$package/*" -DestinationPath "$package.zip" -Force
 
       - name: Upload Windows ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Pony-Chaos-Desktop-v0.1.13-Windows-x64
-          path: Pony-Chaos-Desktop-v0.1.13-Windows-x64.zip
+          name: Pony-Chaos-Desktop-v0.1.16-Windows-x64
+          path: Pony-Chaos-Desktop-v0.1.16-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30

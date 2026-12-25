@@ -8,6 +8,7 @@
 #include <commdlg.h>
 #include <shlobj.h>
 #include "monitor_layout.h"
+#include "pony_selection.h"
 #include "scene_motion.h"
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -33,6 +34,7 @@
 #include <string>
 #include <vector>
 #include <set>
+#include <random>
 
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "dwrite.lib")
@@ -145,6 +147,8 @@ std::filesystem::path AssetDirectoryPath() {
 }
 
 std::filesystem::path PanoramaAssetPath() {
+    // CI converts the original full-resolution WebP into lossless PNG for WIC
+    // compatibility. The image is never resized or visually reworked.
     return AssetDirectoryPath() / L"panorama.png";
 }
 
@@ -241,8 +245,9 @@ void WriteDisplayFpsSetting(const std::wstring& deviceName, UINT fps) {
 
 bool ReadShowFpsSetting() {
     const auto settings = SettingsFilePath();
-    return settings.empty() ||
-        GetPrivateProfileIntW(L"Display", L"ShowFPS", 1, settings.c_str()) != 0;
+    // FPS overlay is opt-in. An explicit saved user choice still wins.
+    return !settings.empty() &&
+        GetPrivateProfileIntW(L"Display", L"ShowFPS", 0, settings.c_str()) != 0;
 }
 
 COLORREF ReadFpsColorSetting() {
@@ -612,8 +617,8 @@ public:
 
         LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
         LoadPanorama(panoramaPath);
-        const auto ponyDirectory = assetDirectory / L"ponies";
-        LogDesktopDiagnostic(L"Default active pony assets path: " + ponyDirectory.wstring());
+        const auto ponyDirectory = assetDirectory / L"pony-library";
+        LogDesktopDiagnostic(L"Canonical 165-pony library path: " + ponyDirectory.wstring());
         const std::array<std::filesystem::path, 2> ponyDirectories{
             userPonyDirectory, ponyDirectory
         };
@@ -686,7 +691,7 @@ public:
 
     std::wstring GetDebugReport() const {
         std::wostringstream out;
-        out << L"--- Pony Chaos Desktop 0.1.11 Debug ---\n";
+        out << L"--- Pony Chaos Desktop 0.1.16 Debug ---\n";
         if (!target_) {
             out << L"Renderer: not initialized\n";
             return out.str();
@@ -760,10 +765,20 @@ private:
         hr = target_->CreateSolidColorBrush(C(255,255,255), brush_.GetAddressOf());
         if (FAILED(hr)) { ReleaseTarget(); return hr; }
 
+        // Build every sky stop from the selected panorama's own top-edge
+        // colour. Custom wallpapers therefore keep a coherent palette rather
+        // than inheriting the old fixed blue sky.
+        const auto shade = [](D2D1_COLOR_F color, float factor) {
+            return D2D1::ColorF(
+                std::clamp(color.r * factor, 0.0f, 1.0f),
+                std::clamp(color.g * factor, 0.0f, 1.0f),
+                std::clamp(color.b * factor, 0.0f, 1.0f),
+                1.0f);
+        };
         const D2D1_GRADIENT_STOP stops[] = {
-            {0.0f, C(5, 9, 36)},
-            {0.38f, C(7, 15, 58)},
-            {0.76f, C(8, 19, 88)},
+            {0.0f, shade(panoramaTopColor_, 0.62f)},
+            {0.38f, shade(panoramaTopColor_, 0.76f)},
+            {0.76f, shade(panoramaTopColor_, 0.90f)},
             {1.0f, panoramaTopColor_}
         };
         ComPtr<ID2D1GradientStopCollection> collection;
@@ -848,24 +863,43 @@ private:
         hr = converter->GetSize(&panoramaWidth_, &panoramaHeight_);
         if (FAILED(hr)) return;
 
-        // Sample the top row from the actual full-resolution source. The row
-        // is almost uniform; its mean gives a stable colour for sky extension.
-        if (panoramaWidth_ > 0) {
+        // Sample a shallow band across the full-resolution image. Averaging
+        // several rows is more stable for custom artwork than sampling one
+        // potentially noisy or transparent pixel row.
+        if (panoramaWidth_ > 0 && panoramaHeight_ > 0) {
             const UINT stride = panoramaWidth_ * 4U;
-            std::vector<BYTE> topRow(static_cast<size_t>(stride));
-            WICRect topRect{0, 0, static_cast<INT>(panoramaWidth_), 1};
-            if (SUCCEEDED(converter->CopyPixels(&topRect, stride, stride, topRow.data()))) {
+            const UINT sampleRows = std::min<UINT>(
+                panoramaHeight_, std::clamp<UINT>(panoramaHeight_ / 32U, 4U, 16U));
+            std::vector<BYTE> topBand(static_cast<size_t>(stride) * sampleRows);
+            WICRect topRect{0, 0, static_cast<INT>(panoramaWidth_),
+                static_cast<INT>(sampleRows)};
+            if (SUCCEEDED(converter->CopyPixels(&topRect, stride,
+                    stride * sampleRows, topBand.data()))) {
                 unsigned long long sumB = 0, sumG = 0, sumR = 0;
-                for (UINT x = 0; x < panoramaWidth_; ++x) {
-                    const size_t p = static_cast<size_t>(x) * 4U;
-                    sumB += topRow[p + 0];
-                    sumG += topRow[p + 1];
-                    sumR += topRow[p + 2];
+                unsigned long long sampleCount = 0;
+                for (UINT y = 0; y < sampleRows; ++y) {
+                    for (UINT x = 0; x < panoramaWidth_; ++x) {
+                        const size_t p = static_cast<size_t>(y) * stride +
+                            static_cast<size_t>(x) * 4U;
+                        const BYTE alpha = topBand[p + 3U];
+                        if (alpha == 0) continue;
+                        // WIC returns premultiplied BGRA, so un-premultiply
+                        // before calculating the actual source colour.
+                        sumB += std::min<unsigned int>(255U,
+                            static_cast<unsigned int>(topBand[p + 0U]) * 255U / alpha);
+                        sumG += std::min<unsigned int>(255U,
+                            static_cast<unsigned int>(topBand[p + 1U]) * 255U / alpha);
+                        sumR += std::min<unsigned int>(255U,
+                            static_cast<unsigned int>(topBand[p + 2U]) * 255U / alpha);
+                        ++sampleCount;
+                    }
                 }
-                panoramaTopColor_ = C(
-                    static_cast<BYTE>(sumR / panoramaWidth_),
-                    static_cast<BYTE>(sumG / panoramaWidth_),
-                    static_cast<BYTE>(sumB / panoramaWidth_));
+                if (sampleCount > 0) {
+                    panoramaTopColor_ = C(
+                        static_cast<BYTE>(sumR / sampleCount),
+                        static_cast<BYTE>(sumG / sampleCount),
+                        static_cast<BYTE>(sumB / sampleCount));
+                }
             }
         }
 
@@ -887,13 +921,14 @@ private:
             return;
         }
 
-        std::vector<std::filesystem::path> files;
-        std::set<std::wstring> seenNames;
+        constexpr size_t kMaxPonyAnimations = 32;
+        constexpr size_t kMaxUserPonyAnimations = 24;
+        std::vector<std::filesystem::path> userFiles;
+        std::vector<std::filesystem::path> libraryFiles;
         size_t missingDirectories = 0;
-        // Directory order is intentional: active user-selected GIFs are loaded
-        // first, then the seven bundled defaults. The 165-item library remains
-        // selectable from Settings and is not decoded until the user imports it.
-        for (const auto& directory : directories) {
+
+        for (size_t directoryIndex = 0; directoryIndex < directories.size(); ++directoryIndex) {
+            const auto& directory = directories[directoryIndex];
             if (directory.empty()) continue;
             std::error_code ec;
             if (!std::filesystem::exists(directory, ec)) {
@@ -911,18 +946,36 @@ private:
                 directoryFiles.push_back(it->path());
             }
             std::sort(directoryFiles.begin(), directoryFiles.end());
-            for (const auto& file : directoryFiles) {
-                const std::wstring identity = file.filename().wstring();
-                if (seenNames.insert(identity).second) files.push_back(file);
-            }
+
+            auto& destination = directoryIndex == 0 ? userFiles : libraryFiles;
+            destination.insert(destination.end(), directoryFiles.begin(), directoryFiles.end());
         }
 
-        // At most 24 user-selected + 7 bundled defaults are decoded per
-        // monitor. The full 165-file library is shipped separately for choice.
-        constexpr size_t kMaxPonyAnimations = 32;
+        // Keep user imports first, then choose a fresh random sample from the
+        // one canonical 165-file Android-derived library. This avoids shipping
+        // a second set of seven duplicate defaults and spreads usage across
+        // the complete source collection without decoding all 165 GIFs at once.
+        if (userFiles.size() > kMaxUserPonyAnimations) {
+            userFiles.resize(kMaxUserPonyAnimations);
+        }
+        std::set<std::wstring> seenNames;
+        for (const auto& file : userFiles) seenNames.insert(file.filename().wstring());
+        libraryFiles.erase(std::remove_if(libraryFiles.begin(), libraryFiles.end(),
+            [&seenNames](const std::filesystem::path& file) {
+                return seenNames.find(file.filename().wstring()) != seenNames.end();
+            }), libraryFiles.end());
+
+        std::mt19937 rng(static_cast<unsigned int>(GetTickCount() ^ GetCurrentProcessId()));
+        std::shuffle(libraryFiles.begin(), libraryFiles.end(), rng);
+
+        std::vector<std::filesystem::path> files = std::move(userFiles);
+        const size_t remaining = kMaxPonyAnimations > files.size()
+            ? kMaxPonyAnimations - files.size() : 0U;
+        if (libraryFiles.size() > remaining) libraryFiles.resize(remaining);
+        files.insert(files.end(), libraryFiles.begin(), libraryFiles.end());
+
         size_t failedFiles = 0;
         for (const auto& file : files) {
-            if (sprites_.size() >= kMaxPonyAnimations) break;
             SpriteAnimation sprite;
             if (LoadGif(file, sprite)) {
                 sprites_.push_back(std::move(sprite));
@@ -932,7 +985,8 @@ private:
             }
         }
         LogDesktopDiagnostic(L"Pony GIF scan: " + std::to_wstring(files.size()) +
-            L" files, " + std::to_wstring(sprites_.size()) + L" loaded, " +
+            L" selected from user files + the 165-file library, " +
+            std::to_wstring(sprites_.size()) + L" loaded, " +
             std::to_wstring(failedFiles) + L" failed; missing directories=" +
             std::to_wstring(missingDirectories) + L".");
     }
@@ -1198,13 +1252,18 @@ private:
         const float margin = std::clamp(std::min(s.width, s.height) * 0.015f, 6.0f, 14.0f);
         const float availableWidth = std::max(1.0f, s.width - margin * 2.0f);
         const int configuredCount = ponyCountSetting_;
-        const unsigned int count = configuredCount == 0
+        const unsigned int requestedCount = configuredCount == 0
             ? std::clamp(static_cast<unsigned int>(std::floor(availableWidth / slotWidth)), 1U, 24U)
-            : static_cast<unsigned int>(configuredCount);
+            : std::clamp(static_cast<unsigned int>(configuredCount), 1U, 24U);
+        // Never create more visible slots than there are unique loaded sprites.
+        const unsigned int count = std::min<unsigned int>(
+            requestedCount, static_cast<unsigned int>(sprites_.size()));
         const float cellWidth = availableWidth / static_cast<float>(count);
         const unsigned int switchPeriod = std::max(1U, ponySwitchSeconds_);
         const LONG baseline = static_cast<LONG>(std::lround(groundY));
 
+        std::vector<size_t> candidates;
+        candidates.reserve(count);
         for (unsigned int i = 0; i < count; ++i) {
             // Each slot has a randomized phase and a slightly different
             // interval (75–125% of the selected value), so ponies change
@@ -1225,8 +1284,12 @@ private:
                 (i + 1U) * 2891336453U + screenNumber * 277803737U;
             seed = (seed ^ (seed >> 16U)) * 2246822519U;
             seed ^= seed >> 13U;
-            const size_t spriteIndex = static_cast<size_t>(seed) % sprites_.size();
-            const auto& sprite = sprites_[spriteIndex];
+            candidates.push_back(static_cast<size_t>(seed));
+        }
+        const auto spriteIndices = PonyUniqueSpriteIndices(candidates, sprites_.size());
+
+        for (unsigned int i = 0; i < count; ++i) {
+            const auto& sprite = sprites_[spriteIndices[i]];
             if (sprite.frames.empty() || sprite.durationMs == 0) continue;
 
             const UINT visibleWidth = std::max<UINT>(1U, sprite.visibleRight - sprite.visibleLeft);
