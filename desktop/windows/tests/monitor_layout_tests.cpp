@@ -4,6 +4,7 @@
 #include "ground_line.h"
 #include "scene_timing.h"
 #include "background_files.h"
+#include "settings_pages.h"
 
 #include <filesystem>
 #include <cstdlib>
@@ -32,6 +33,26 @@ int main() {
             "non-image files must not appear in the background picker");
     Require(!PonyIsSupportedBackgroundFile(std::filesystem::path(L"no-extension")),
             "files without an image extension must not appear in the background picker");
+    Require(PonyIsSeamlessPanoramaFile(std::filesystem::path(L"winter_forest_panorama.jfif")),
+            "the third supplied winter panorama must scroll seamlessly");
+    Require(PonyIsSeamlessPanoramaFile(std::filesystem::path(L"WINTER_FOREST_PANORAMA.JFIF")),
+            "seamless panorama filename matching must be case insensitive");
+    Require(PonyIsSeamlessPanoramaFile(std::filesystem::path(L"panorama.png")),
+            "the built-in mobile panorama must keep scrolling");
+    Require(!PonyIsSeamlessPanoramaFile(std::filesystem::path(L"ordinary_photo.jfif")),
+            "ordinary custom photos must remain static");
+
+    for (int activePage = 0; activePage < PonySettingsPageCount; ++activePage) {
+        int visiblePages = 0;
+        for (int controlPage = 0; controlPage < PonySettingsPageCount; ++controlPage) {
+            if (PonySettingsPageIsVisible(controlPage, activePage)) ++visiblePages;
+        }
+        Require(visiblePages == 1,
+                "exactly one settings page must be visible after each tab switch");
+    }
+    Require(PonyNormalizeSettingsPage(-1) == 0 &&
+            PonyNormalizeSettingsPage(PonySettingsPageCount) == PonySettingsPageCount - 1,
+            "settings page selection must remain inside the available tabs");
 
     // Laptop panel below the HDMI TV: 1920x1200 + 1920x1080 = 1920x2280.
     const RECT tv{ 0, 0, 1920, 1080 };

@@ -13,6 +13,7 @@
 #include "ground_line.h"
 #include "scene_timing.h"
 #include "background_files.h"
+#include "settings_pages.h"
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <d2d1.h>
@@ -92,7 +93,6 @@ constexpr int kSettingsBackgroundHeightDown = 3027;
 constexpr int kSettingsBackgroundHeightUp = 3028;
 constexpr int kSettingsBackgroundRefresh = 3029;
 constexpr int kSettingsCopyBackgroundProfile = 3030;
-constexpr wchar_t kSettingsPageProperty[] = L"PonyChaosSettingsPage";
 constexpr UINT kFpsNotConfigured = std::numeric_limits<UINT>::max();
 constexpr int kDebugEditY = 2101;
 constexpr int kDebugUp = 2102;
@@ -748,14 +748,7 @@ public:
             -static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)),
             static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)));
 
-        std::wstring backgroundFilename = panoramaPath.filename().wstring();
-        std::transform(backgroundFilename.begin(), backgroundFilename.end(),
-            backgroundFilename.begin(),
-            [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
-        panoramaScrollEnabled_ =
-            backgroundFilename == L"winter_pixel_art_seamless_no_sky_stars.jpg" ||
-            backgroundFilename == L"winter_pixel_art_seamless_no_sky_stars.png" ||
-            backgroundFilename == L"panorama.png";
+        panoramaScrollEnabled_ = PonyIsSeamlessPanoramaFile(panoramaPath);
         LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
         LoadPanorama(panoramaPath);
         const auto ponyDirectory = assetDirectory / L"pony-library";
@@ -2340,16 +2333,15 @@ private:
     }
 
     void ShowSettingsPage(int page) {
-        settingsCurrentPage_ = std::clamp(page, 0, 3);
-        // Enumerate tagged child controls directly so page switches cannot
-        // leave stale or overlapping controls visible.
-        for (HWND control = GetWindow(settingsHwnd_, GW_CHILD);
-             control; control = GetWindow(control, GW_HWNDNEXT)) {
-            const HANDLE tag = GetPropW(control, kSettingsPageProperty);
-            if (!tag) continue;
-            const int controlPage =
-                static_cast<int>(reinterpret_cast<INT_PTR>(tag)) - 1;
-            ShowWindow(control, controlPage == settingsCurrentPage_ ? SW_SHOW : SW_HIDE);
+        settingsCurrentPage_ = PonyNormalizeSettingsPage(page);
+        // Do not enumerate Win32 Z-order while ShowWindow mutates child
+        // visibility. Each page owns an explicit, stable list of HWNDs.
+        for (size_t pageIndex = 0; pageIndex < settingsPageControls_.size(); ++pageIndex) {
+            const int show = PonySettingsPageIsVisible(
+                static_cast<int>(pageIndex), settingsCurrentPage_) ? SW_SHOW : SW_HIDE;
+            for (const HWND control : settingsPageControls_[pageIndex]) {
+                if (control && IsWindow(control)) ShowWindow(control, show);
+            }
         }
         for (size_t group = 0; group < settingsPageButtons_.size(); ++group) {
             if (settingsPageButtons_[group]) {
@@ -2371,9 +2363,10 @@ private:
             SendMessageW(control, WM_SETFONT,
                 reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
             if (settingsBuildPage_ >= 0 && settingsBuildPage_ < 4) {
-                SetPropW(control, kSettingsPageProperty,
-                    reinterpret_cast<HANDLE>(static_cast<INT_PTR>(settingsBuildPage_ + 1)));
-                if (settingsBuildPage_ != settingsCurrentPage_) ShowWindow(control, SW_HIDE);
+                settingsPageControls_[static_cast<size_t>(settingsBuildPage_)].push_back(control);
+                if (!PonySettingsPageIsVisible(settingsBuildPage_, settingsCurrentPage_)) {
+                    ShowWindow(control, SW_HIDE);
+                }
             }
         }
         return control;
@@ -2381,6 +2374,9 @@ private:
 
     void CreateSettingsControls() {
         fpsComboBoxes_.clear();
+        for (auto& pageControls : settingsPageControls_) pageControls.clear();
+        settingsPageButtons_.fill(nullptr);
+        settingsCurrentPage_ = 0;
         settingsBuildPage_ = -1;
         constexpr int left = 18;
 
@@ -2860,7 +2856,9 @@ private:
             std::wstring label = filename;
             if (filename == L"winter_pixel_art_seamless_no_sky_stars.jpg" ||
                 filename == L"winter_pixel_art_seamless_no_sky_stars.png") {
-                label = L"Зимний пейзаж — основной";
+                label = L"Зимний пиксельный пейзаж";
+            } else if (filename == L"winter_forest_panorama.jfif") {
+                label = L"Зимний лес — панорама";
             } else if (filename == L"panorama.png") {
                 label = L"Старая мобильная панорама";
             }
@@ -3150,7 +3148,9 @@ private:
             backgroundCombo_ = nullptr;
             copyBackgroundProfileButton_ = nullptr;
             backgroundChoices_.clear();
-                settingsPageButtons_.fill(nullptr);
+            for (auto& pageControls : settingsPageControls_) pageControls.clear();
+            settingsPageButtons_.fill(nullptr);
+            settingsBuildPage_ = -1;
             snowCheckbox_ = nullptr;
             ponyCountCombo_ = nullptr;
             ponyTimerCombo_ = nullptr;
@@ -3216,6 +3216,7 @@ private:
     HWND copyBackgroundProfileButton_ = nullptr;
     std::vector<std::filesystem::path> backgroundChoices_;
     std::array<HWND, 4> settingsPageButtons_{};
+    std::array<std::vector<HWND>, 4> settingsPageControls_{};
     int settingsBuildPage_ = -1;
     int settingsCurrentPage_ = 0;
     HWND snowCheckbox_ = nullptr;
