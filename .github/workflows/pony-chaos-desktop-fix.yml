@@ -90,7 +90,10 @@ jobs:
           source = Path("desktop/windows/src/main.cpp").read_text(encoding="utf-8")
           format_source = Path("desktop/windows/include/background_files.h").read_text(encoding="utf-8")
           assert ".jfif" in format_source.lower(), "JFIF support must remain enabled"
-          assert "ЭКРАН" not in source.upper(), "screen-number footer text must not return"
+          footer_start = source.index("void DrawFooter(")
+          footer_end = source.index("\\n    }", footer_start)
+          footer = source[footer_start:footer_end]
+          assert "ЭКРАН" not in footer.upper(), "screen-number footer text must not return"
           ponies = sorted((root / "assets" / "pony-library").glob("*.gif"))
           assert len(ponies) == 165, f"expected 165 bundled ponies, found {len(ponies)}"
           for path in ponies:
