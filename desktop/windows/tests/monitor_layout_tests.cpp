@@ -3,7 +3,9 @@
 #include "scene_motion.h"
 #include "ground_line.h"
 #include "scene_timing.h"
+#include "background_files.h"
 
+#include <filesystem>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -18,6 +20,19 @@ void Require(bool condition, const char* message) {
 }
 
 int main() {
+    Require(PonyIsSupportedBackgroundFile(std::filesystem::path(L"winter.jfif")),
+            "JFIF backgrounds must appear in the background picker");
+    Require(PonyIsSupportedBackgroundFile(std::filesystem::path(L"WINTER.JFIF")),
+            "JFIF extension detection must be case insensitive");
+    Require(PonyIsSupportedBackgroundFile(std::filesystem::path(L"photo.jpeg")),
+            "JPEG backgrounds must remain supported");
+    Require(PonyIsSupportedBackgroundFile(std::filesystem::path(L"scene.PNG")),
+            "PNG backgrounds must remain supported");
+    Require(!PonyIsSupportedBackgroundFile(std::filesystem::path(L"notes.txt")),
+            "non-image files must not appear in the background picker");
+    Require(!PonyIsSupportedBackgroundFile(std::filesystem::path(L"no-extension")),
+            "files without an image extension must not appear in the background picker");
+
     // Laptop panel below the HDMI TV: 1920x1200 + 1920x1080 = 1920x2280.
     const RECT tv{ 0, 0, 1920, 1080 };
     const RECT laptop{ 0, 1080, 1920, 2280 };

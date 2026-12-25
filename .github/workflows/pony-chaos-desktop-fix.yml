@@ -3,7 +3,7 @@ name: Pony Chaos Desktop Windows Build
 on:
   push:
     branches:
-      - "desktop/windows-live-wallpaper-0.1.19-fixes"
+      - "desktop/windows-live-wallpaper-0.1.20-bugfixes"
     paths:
       - "desktop/windows/**"
       - ".github/workflows/pony-chaos-desktop-fix.yml"
@@ -41,7 +41,7 @@ jobs:
       - name: Audit the Android and Windows pony libraries
         run: python tools/audit_pony_library.py
 
-      - name: Package portable app with the two user-supplied backgrounds and all 165 ponies
+      - name: Package Windows build and all 165 ponies (winter assets are merged into the final portable ZIP)
         id: package
         shell: pwsh
         run: |
@@ -56,17 +56,9 @@ jobs:
             throw "Canonical pony library is missing: $ponyLibrary"
           }
 
-          $package = "Pony-Chaos-Desktop-v0.1.19-Windows-x64"
+          $package = "Pony-Chaos-Desktop-v0.1.20-Windows-x64-build"
           New-Item -ItemType Directory -Force -Path "$package/assets/pony-library" | Out-Null
           New-Item -ItemType Directory -Force -Path "$package/Backgrounds" | Out-Null
-          $winterBase64Path = "desktop/windows/distribution/Backgrounds/winter_pixel_art_seamless_no_sky_stars.jpg.base64"
-          if (-not (Test-Path $winterBase64Path)) {
-            throw "The user-supplied winter background is missing: $winterBase64Path"
-          }
-          $winterBase64 = (Get-Content -Raw $winterBase64Path).Trim()
-          $winterBytes = [Convert]::FromBase64String($winterBase64)
-          [System.IO.File]::WriteAllBytes("$package/Backgrounds/winter_pixel_art_seamless_no_sky_stars.jpg", $winterBytes)
-
           $mobileBackground = "app/src/main/assets/backgrounds/tabun_header_bg_1920x512.png"
           if (-not (Test-Path $mobileBackground)) {
             throw "The existing mobile panorama is missing: $mobileBackground"
@@ -87,18 +79,17 @@ jobs:
           from pathlib import Path
           from PIL import Image
 
-          root = Path("Pony-Chaos-Desktop-v0.1.19-Windows-x64")
+          root = Path("Pony-Chaos-Desktop-v0.1.20-Windows-x64-build")
           assert not (root / "assets" / "backgrounds").exists()
           backgrounds = root / "Backgrounds"
-          expected = ("winter_pixel_art_seamless_no_sky_stars.jpg", "panorama.png")
-          assert all((backgrounds / name).is_file() for name in expected), "both supplied backgrounds must be present"
-          with Image.open(backgrounds / expected[0]) as image:
-              assert image.format == "JPEG" and image.size == (2048, 682)
-              image.verify()
-          with Image.open(backgrounds / expected[1]) as image:
+          mobile = backgrounds / "panorama.png"
+          assert mobile.is_file(), "the mobile panorama must be present"
+          with Image.open(mobile) as image:
               assert image.format == "PNG" and image.size == (1920, 512)
               image.verify()
           source = Path("desktop/windows/src/main.cpp").read_text(encoding="utf-8")
+          format_source = Path("desktop/windows/include/background_files.h").read_text(encoding="utf-8")
+          assert ".jfif" in format_source.lower(), "JFIF support must remain enabled"
           assert "ЭКРАН" not in source.upper(), "screen-number footer text must not return"
           ponies = sorted((root / "assets" / "pony-library").glob("*.gif"))
           assert len(ponies) == 165, f"expected 165 bundled ponies, found {len(ponies)}"
@@ -109,7 +100,7 @@ jobs:
                       image.seek(frame)
                       image.convert("RGBA").load()
 
-          print("Portable package includes the supplied moving winter/mobile backgrounds and all 165 decodable pony GIFs.")
+          print("Windows build package includes the mobile panorama and all 165 decodable pony GIFs.")
           '@ | python -
 
           Compress-Archive -Path "$package/*" -DestinationPath "$package.zip" -Force
@@ -118,7 +109,7 @@ jobs:
         if: steps.package.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: Pony-Chaos-Desktop-v0.1.19-Windows-x64
-          path: Pony-Chaos-Desktop-v0.1.19-Windows-x64.zip
+          name: Pony-Chaos-Desktop-v0.1.20-Windows-x64-build
+          path: Pony-Chaos-Desktop-v0.1.20-Windows-x64-build.zip
           if-no-files-found: error
           retention-days: 30
