@@ -43,7 +43,7 @@ jobs:
 
       - name: Package portable app without bundled backgrounds and with all 165 ponies
         id: package
-                shell: pwsh
+        shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $exe = Get-ChildItem -Path "desktop/windows/build" -Filter "PonyChaosDesktop.exe" -File -Recurse | Select-Object -First 1
