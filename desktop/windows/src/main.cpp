@@ -167,16 +167,9 @@ std::filesystem::path BackgroundAssetDirectoryPath() {
 }
 
 std::filesystem::path PanoramaAssetPath() {
-    // Prefer the supplied winter pixel-art scene. Keep safe fallbacks so an
-    // older portable package still renders while it is being upgraded.
-    const auto winter = BackgroundAssetDirectoryPath() / L"winter.png";
-    const auto mobile = BackgroundAssetDirectoryPath() / L"phone.png";
-    const auto legacy = AssetDirectoryPath() / L"panorama.png";
-    std::error_code ec;
-    if (std::filesystem::is_regular_file(winter, ec)) return winter;
-    ec.clear();
-    if (std::filesystem::is_regular_file(mobile, ec)) return mobile;
-    return legacy;
+    // No bundled desktop backgrounds. Until the user adds/selects a file,
+    // start with an empty panorama and let the scene's neutral base fill show.
+    return {};
 }
 
 std::filesystem::path PonyLibraryDirectoryPath() {
@@ -2752,8 +2745,6 @@ private:
             const auto& path = backgroundChoices_[i];
             const std::wstring filename = path.filename().wstring();
             std::wstring label = filename;
-            if (filename == L"winter.png") label = L"Зимний пейзаж — новый";
-            else if (filename == L"phone.png") label = L"Классическая мобильная панорама";
             const LRESULT index = SendMessageW(backgroundCombo_, CB_ADDSTRING, 0,
                 reinterpret_cast<LPARAM>(label.c_str()));
             if (index != CB_ERR && index != CB_ERRSPACE) {

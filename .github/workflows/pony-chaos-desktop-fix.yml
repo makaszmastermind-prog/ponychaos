@@ -41,10 +41,9 @@ jobs:
       - name: Audit the Android and Windows pony libraries
         run: python tools/audit_pony_library.py
 
-      - name: Package portable app with both original backgrounds and all 165 ponies
+      - name: Package portable app without bundled backgrounds and with all 165 ponies
         id: package
-        if: hashFiles('desktop/windows/assets/backgrounds/winter.png') != '' && hashFiles('desktop/windows/assets/backgrounds/phone.png') != ''
-        shell: pwsh
+                shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $exe = Get-ChildItem -Path "desktop/windows/build" -Filter "PonyChaosDesktop.exe" -File -Recurse | Select-Object -First 1
@@ -52,19 +51,16 @@ jobs:
             throw "PonyChaosDesktop.exe was not produced by the CMake build."
           }
 
-          $backgroundDirectory = "desktop/windows/assets/backgrounds"
           $ponyLibrary = "desktop/windows/assets/pony-library"
           if (-not (Test-Path $ponyLibrary)) {
             throw "Canonical pony library is missing: $ponyLibrary"
           }
 
           $package = "Pony-Chaos-Desktop-v0.1.18-Windows-x64"
-          New-Item -ItemType Directory -Force -Path "$package/assets/backgrounds" | Out-Null
           New-Item -ItemType Directory -Force -Path "$package/assets/pony-library" | Out-Null
           New-Item -ItemType Directory -Force -Path "$package/Backgrounds" | Out-Null
           New-Item -ItemType Directory -Force -Path "$package/Ponies" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
-          Copy-Item "$backgroundDirectory/*" "$package/assets/backgrounds" -Force
           Copy-Item "$ponyLibrary/*" "$package/assets/pony-library" -Recurse -Force
           Copy-Item "desktop/windows/README.md" "$package/README.md"
 
@@ -79,18 +75,7 @@ jobs:
           from PIL import Image
 
           root = Path("Pony-Chaos-Desktop-v0.1.18-Windows-x64")
-          backgrounds = root / "assets" / "backgrounds"
-          checks = {
-              "winter.png": ("PNG", (2048, 768)),
-              "phone.png": ("PNG", (1920, 512)),
-          }
-          for filename, (expected_format, expected_size) in checks.items():
-              path = backgrounds / filename
-              with Image.open(path) as image:
-                  assert image.format == expected_format, (filename, image.format)
-                  assert image.size == expected_size, (filename, image.size)
-                  image.verify()
-
+          assert not (root / "assets" / "backgrounds").exists()
           ponies = sorted((root / "assets" / "pony-library").glob("*.gif"))
           assert len(ponies) == 165, f"expected 165 bundled ponies, found {len(ponies)}"
           for path in ponies:
@@ -100,15 +85,10 @@ jobs:
                       image.seek(frame)
                       image.convert("RGBA").load()
 
-          print("Portable package contains two verified backgrounds and all 165 decodable pony GIFs.")
+          print("Portable package contains no bundled backgrounds and all 165 decodable pony GIFs.")
           '@ | python -
 
           Compress-Archive -Path "$package/*" -DestinationPath "$package.zip" -Force
-
-      - name: Note that the portable ZIP is waiting for the winter source asset
-        if: hashFiles('desktop/windows/assets/backgrounds/winter.png') == ''
-        shell: pwsh
-        run: Write-Host "Compilation and tests passed. ZIP is intentionally not produced until the supplied winter.png is added."
 
       - name: Upload Windows ZIP
         if: steps.package.outcome == 'success'
