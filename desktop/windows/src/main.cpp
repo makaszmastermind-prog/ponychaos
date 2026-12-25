@@ -2336,12 +2336,18 @@ private:
         settingsCurrentPage_ = PonyNormalizeSettingsPage(page);
         // Do not enumerate Win32 Z-order while ShowWindow mutates child
         // visibility. Each page owns an explicit, stable list of HWNDs.
+        // First hide every inactive page, then reveal only the selected page.
+        // This avoids even a transient overlap during tab transitions.
         for (size_t pageIndex = 0; pageIndex < settingsPageControls_.size(); ++pageIndex) {
-            const int show = PonySettingsPageIsVisible(
-                static_cast<int>(pageIndex), settingsCurrentPage_) ? SW_SHOW : SW_HIDE;
-            for (const HWND control : settingsPageControls_[pageIndex]) {
-                if (control && IsWindow(control)) ShowWindow(control, show);
+            if (PonySettingsPageIsVisible(static_cast<int>(pageIndex), settingsCurrentPage_)) {
+                continue;
             }
+            for (const HWND control : settingsPageControls_[pageIndex]) {
+                if (control && IsWindow(control)) ShowWindow(control, SW_HIDE);
+            }
+        }
+        for (const HWND control : settingsPageControls_[static_cast<size_t>(settingsCurrentPage_)]) {
+            if (control && IsWindow(control)) ShowWindow(control, SW_SHOW);
         }
         for (size_t group = 0; group < settingsPageButtons_.size(); ++group) {
             if (settingsPageButtons_[group]) {
@@ -2349,8 +2355,8 @@ private:
                     static_cast<int>(group) != settingsCurrentPage_);
             }
         }
-        InvalidateRect(settingsHwnd_, nullptr, TRUE);
-        UpdateWindow(settingsHwnd_);
+        RedrawWindow(settingsHwnd_, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     }
 
     HWND CreateSettingsControl(LPCWSTR className, LPCWSTR caption, DWORD style,

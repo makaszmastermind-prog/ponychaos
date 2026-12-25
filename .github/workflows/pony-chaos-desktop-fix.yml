@@ -41,7 +41,7 @@ jobs:
       - name: Audit the Android and Windows pony libraries
         run: python tools/audit_pony_library.py
 
-      - name: Package Windows build, three built-in backgrounds and all 165 ponies
+      - name: Package Windows build, mobile panorama and all 165 ponies (winter art is added to the final portable ZIP)
         id: package
         shell: pwsh
         run: |
