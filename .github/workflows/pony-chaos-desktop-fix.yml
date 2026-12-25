@@ -87,7 +87,7 @@ jobs:
           from pathlib import Path
           from PIL import Image
 
-          root = Path("Pony-Chaos-Desktop-v0.1.18-Windows-x64")
+          root = Path("Pony-Chaos-Desktop-v0.1.19-Windows-x64")
           assert not (root / "assets" / "backgrounds").exists()
           backgrounds = root / "Backgrounds"
           expected = ("winter_pixel_art_seamless_no_sky_stars.jpg", "panorama.png")
@@ -118,7 +118,7 @@ jobs:
         if: steps.package.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: Pony-Chaos-Desktop-v0.1.18-Windows-x64
-          path: Pony-Chaos-Desktop-v0.1.18-Windows-x64.zip
+          name: Pony-Chaos-Desktop-v0.1.19-Windows-x64
+          path: Pony-Chaos-Desktop-v0.1.19-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
