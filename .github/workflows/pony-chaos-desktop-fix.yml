@@ -3,7 +3,7 @@ name: Pony Chaos Desktop Windows Build
 on:
   push:
     branches:
-      - "desktop/windows-live-wallpaper-0.1.18-complete-settings"
+      - "desktop/windows-live-wallpaper-0.1.19-fixes"
     paths:
       - "desktop/windows/**"
       - ".github/workflows/pony-chaos-desktop-fix.yml"
@@ -56,16 +56,22 @@ jobs:
             throw "Canonical pony library is missing: $ponyLibrary"
           }
 
-          $package = "Pony-Chaos-Desktop-v0.1.18-Windows-x64"
+          $package = "Pony-Chaos-Desktop-v0.1.19-Windows-x64"
           New-Item -ItemType Directory -Force -Path "$package/assets/pony-library" | Out-Null
           New-Item -ItemType Directory -Force -Path "$package/Backgrounds" | Out-Null
-          $suppliedBackgrounds = "desktop/windows/distribution/Backgrounds"
-          foreach ($required in @("winter_pixel_art_seamless_no_sky_stars.png", "panorama.png")) {
-            $source = Join-Path $suppliedBackgrounds $required
-            if (Test-Path $source) {
-              Copy-Item $source "$package/Backgrounds/$required" -Force
-            }
+          $winterBase64Path = "desktop/windows/distribution/Backgrounds/winter_pixel_art_seamless_no_sky_stars.jpg.base64"
+          if (-not (Test-Path $winterBase64Path)) {
+            throw "The user-supplied winter background is missing: $winterBase64Path"
           }
+          $winterBase64 = (Get-Content -Raw $winterBase64Path).Trim()
+          $winterBytes = [Convert]::FromBase64String($winterBase64)
+          [System.IO.File]::WriteAllBytes("$package/Backgrounds/winter_pixel_art_seamless_no_sky_stars.jpg", $winterBytes)
+
+          $mobileBackground = "app/src/main/assets/backgrounds/tabun_header_bg_1920x512.png"
+          if (-not (Test-Path $mobileBackground)) {
+            throw "The existing mobile panorama is missing: $mobileBackground"
+          }
+          Copy-Item $mobileBackground "$package/Backgrounds/panorama.png" -Force
           New-Item -ItemType Directory -Force -Path "$package/Ponies" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
           Copy-Item "$ponyLibrary/*" "$package/assets/pony-library" -Recurse -Force
@@ -84,16 +90,16 @@ jobs:
           root = Path("Pony-Chaos-Desktop-v0.1.18-Windows-x64")
           assert not (root / "assets" / "backgrounds").exists()
           backgrounds = root / "Backgrounds"
-          expected = ("winter_pixel_art_seamless_no_sky_stars.png", "panorama.png")
-          present = tuple(name for name in expected if (backgrounds / name).is_file())
-          if present:
-              assert present == expected, f"both supplied backgrounds must be included together: {present}"
-              with Image.open(backgrounds / expected[0]) as image:
-                  assert image.format == "PNG" and image.size == (2172, 724)
-                  image.verify()
-              with Image.open(backgrounds / expected[1]) as image:
-                  assert image.format == "PNG" and image.size == (1920, 512)
-                  image.verify()
+          expected = ("winter_pixel_art_seamless_no_sky_stars.jpg", "panorama.png")
+          assert all((backgrounds / name).is_file() for name in expected), "both supplied backgrounds must be present"
+          with Image.open(backgrounds / expected[0]) as image:
+              assert image.format == "JPEG" and image.size == (2048, 682)
+              image.verify()
+          with Image.open(backgrounds / expected[1]) as image:
+              assert image.format == "PNG" and image.size == (1920, 512)
+              image.verify()
+          source = Path("desktop/windows/src/main.cpp").read_text(encoding="utf-8")
+          assert "ЭКРАН" not in source.upper(), "screen-number footer text must not return"
           ponies = sorted((root / "assets" / "pony-library").glob("*.gif"))
           assert len(ponies) == 165, f"expected 165 bundled ponies, found {len(ponies)}"
           for path in ponies:
@@ -103,7 +109,7 @@ jobs:
                       image.seek(frame)
                       image.convert("RGBA").load()
 
-          print("Portable package has no asset-bundled backgrounds; it may include exactly the supplied two files in the user Backgrounds folder.")
+          print("Portable package includes the supplied moving winter/mobile backgrounds and all 165 decodable pony GIFs.")
           '@ | python -
 
           Compress-Archive -Path "$package/*" -DestinationPath "$package.zip" -Force
