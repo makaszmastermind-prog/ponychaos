@@ -3,19 +3,11 @@ name: Pony Chaos Desktop Windows Build
 on:
   push:
     branches:
-      - "desktop/windows-live-wallpaper"
-      - "desktop/windows-live-wallpaper-0.1.13"
-      - "desktop/windows-live-wallpaper-0.1.13-debug"
-      - "desktop/windows-live-wallpaper-0.1.13-fps-monitor"
-      - "desktop/windows-live-wallpaper-0.1.13-settings"
-      - "desktop/windows-live-wallpaper-0.1.15-complete-customization"
-      - "desktop/windows-live-wallpaper-0.1.17-adaptive-background-unique-ponies"
-      - "desktop/windows-live-wallpaper-0.1.17-groundline-alignment"
+      - "desktop/windows-live-wallpaper-0.1.18-complete-settings"
     paths:
       - "desktop/windows/**"
-      - "app/src/main/assets/ponies/**"
-      - "tools/audit_pony_library.py"
       - ".github/workflows/pony-chaos-desktop-fix.yml"
+      - "tools/audit_pony_library.py"
   workflow_dispatch:
 
 permissions:
@@ -40,7 +32,7 @@ jobs:
       - name: Build Release
         run: cmake --build desktop/windows/build --config Release
 
-      - name: Run monitor and pony-selection tests
+      - name: Run monitor, pony-selection and synchronized-timer tests
         run: ctest --test-dir desktop/windows/build -C Release --output-on-failure
 
       - name: Install asset audit dependency
@@ -49,7 +41,9 @@ jobs:
       - name: Audit the Android and Windows pony libraries
         run: python tools/audit_pony_library.py
 
-      - name: Package portable app with verified fallback, aligned ground line, and all 165 ponies
+      - name: Package portable app with both original backgrounds and all 165 ponies
+        id: package
+        if: hashFiles('desktop/windows/assets/backgrounds/winter.jpg') != '' && hashFiles('desktop/windows/assets/backgrounds/phone.png') != ''
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -58,69 +52,69 @@ jobs:
             throw "PonyChaosDesktop.exe was not produced by the CMake build."
           }
 
-          # The formerly supplied winter_pixel_art_seamless_no_sky_stars.webp
-          # was not a valid WebP file. Use the checked-in, validated PNG fallback
-          # for a clean install so the desktop is never blank.
-          # A previously selected user background is stored under Documents\\Pony Chaos
-          # and takes priority over this fallback through settings.ini.
-          $fallbackPanorama = "app/src/main/assets/backgrounds/tabun_header_bg_1920x512.png"
+          $backgroundDirectory = "desktop/windows/assets/backgrounds"
           $ponyLibrary = "desktop/windows/assets/pony-library"
-          if (-not (Test-Path $fallbackPanorama)) {
-            throw "Valid fallback panorama is missing: $fallbackPanorama"
-          }
           if (-not (Test-Path $ponyLibrary)) {
             throw "Canonical pony library is missing: $ponyLibrary"
           }
 
-          $package = "Pony-Chaos-Desktop-v0.1.17-Windows-x64"
+          $package = "Pony-Chaos-Desktop-v0.1.18-Windows-x64"
+          New-Item -ItemType Directory -Force -Path "$package/assets/backgrounds" | Out-Null
           New-Item -ItemType Directory -Force -Path "$package/assets/pony-library" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$package/Backgrounds" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$package/Ponies" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
-          Copy-Item $fallbackPanorama "$package/assets/panorama.png"
-
-          @'
-          from pathlib import Path
-          from PIL import Image
-          image_path = Path("Pony-Chaos-Desktop-v0.1.17-Windows-x64/assets/panorama.png")
-          with Image.open(image_path) as image:
-              assert image.format == "PNG" and image.size == (1920, 512), (image.format, image.size)
-              image.verify()
-          print("Packaged a valid 1920x512 fallback panorama; saved user-selected backgrounds override it.")
-          '@ | python -
-
-          Copy-Item "$ponyLibrary\*" "$package/assets/pony-library" -Recurse -Force
+          Copy-Item "$backgroundDirectory/*" "$package/assets/backgrounds" -Force
+          Copy-Item "$ponyLibrary/*" "$package/assets/pony-library" -Recurse -Force
           Copy-Item "desktop/windows/README.md" "$package/README.md"
+
           @'
           @echo off
           cd /d "%~dp0"
           start "" "%~dp0PonyChaosDesktop.exe"
           '@ | Set-Content -Encoding Ascii "$package/Start-Pony-Chaos.bat"
 
-          python -m pip install --disable-pip-version-check Pillow
           @'
           from pathlib import Path
           from PIL import Image
-          root = Path("Pony-Chaos-Desktop-v0.1.17-Windows-x64")
-          background = root / "assets" / "panorama.png"
-          with Image.open(background) as img:
-              assert img.format == "PNG" and img.width > 0 and img.height > 0, img.size
-              img.verify()
+
+          root = Path("Pony-Chaos-Desktop-v0.1.18-Windows-x64")
+          backgrounds = root / "assets" / "backgrounds"
+          checks = {
+              "winter.jpg": ("JPEG", (2048, 768)),
+              "phone.png": ("PNG", (1920, 512)),
+          }
+          for filename, (expected_format, expected_size) in checks.items():
+              path = backgrounds / filename
+              with Image.open(path) as image:
+                  assert image.format == expected_format, (filename, image.format)
+                  assert image.size == expected_size, (filename, image.size)
+                  image.verify()
+
           ponies = sorted((root / "assets" / "pony-library").glob("*.gif"))
           assert len(ponies) == 165, f"expected 165 bundled ponies, found {len(ponies)}"
           for path in ponies:
-              with Image.open(path) as img:
-                  assert img.format == "GIF" and getattr(img, "n_frames", 1) > 0
-                  for frame in range(img.n_frames):
-                      img.seek(frame)
-                      img.convert("RGBA").load()
-          print(f"Portable package contains a valid panorama and {len(ponies)} fully decodable pony GIFs")
+              with Image.open(path) as image:
+                  assert image.format == "GIF" and getattr(image, "n_frames", 1) > 0
+                  for frame in range(image.n_frames):
+                      image.seek(frame)
+                      image.convert("RGBA").load()
+
+          print("Portable package contains two verified backgrounds and all 165 decodable pony GIFs.")
           '@ | python -
 
           Compress-Archive -Path "$package/*" -DestinationPath "$package.zip" -Force
 
+      - name: Note that the portable ZIP is waiting for the winter source asset
+        if: hashFiles('desktop/windows/assets/backgrounds/winter.jpg') == ''
+        shell: pwsh
+        run: Write-Host "Compilation and tests passed. ZIP is intentionally not produced until the supplied winter.jpg is added."
+
       - name: Upload Windows ZIP
+        if: steps.package.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: Pony-Chaos-Desktop-v0.1.17-Windows-x64
-          path: Pony-Chaos-Desktop-v0.1.17-Windows-x64.zip
+          name: Pony-Chaos-Desktop-v0.1.18-Windows-x64
+          path: Pony-Chaos-Desktop-v0.1.18-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
