@@ -13,6 +13,7 @@
 #include "ground_line.h"
 #include "scene_timing.h"
 #include "background_files.h"
+#include "settings_pages.h"
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <d2d1.h>
@@ -52,6 +53,8 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 constexpr wchar_t kClassName[] = L"PonyChaosDesktopWindow";
+constexpr wchar_t kSettingsPageClassName[] = L"PonyChaosDesktopSettingsPage";
+constexpr int kSettingsPageContentTop = 54;
 constexpr wchar_t kAppName[] = L"Pony Chaos Desktop";
 constexpr wchar_t kRunValue[] = L"PonyChaosDesktop";
 constexpr UINT_PTR kTimer = 1;
@@ -92,7 +95,6 @@ constexpr int kSettingsBackgroundHeightDown = 3027;
 constexpr int kSettingsBackgroundHeightUp = 3028;
 constexpr int kSettingsBackgroundRefresh = 3029;
 constexpr int kSettingsCopyBackgroundProfile = 3030;
-constexpr wchar_t kSettingsPageProperty[] = L"PonyChaosSettingsPage";
 constexpr UINT kFpsNotConfigured = std::numeric_limits<UINT>::max();
 constexpr int kDebugEditY = 2101;
 constexpr int kDebugUp = 2102;
@@ -748,14 +750,7 @@ public:
             -static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)),
             static_cast<float>(std::max<UINT>(panoramaHeight_, 682U)));
 
-        std::wstring backgroundFilename = panoramaPath.filename().wstring();
-        std::transform(backgroundFilename.begin(), backgroundFilename.end(),
-            backgroundFilename.begin(),
-            [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
-        panoramaScrollEnabled_ =
-            backgroundFilename == L"winter_pixel_art_seamless_no_sky_stars.jpg" ||
-            backgroundFilename == L"winter_pixel_art_seamless_no_sky_stars.png" ||
-            backgroundFilename == L"panorama.png";
+        panoramaScrollEnabled_ = PonyIsSeamlessPanoramaFile(panoramaPath);
         LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
         LoadPanorama(panoramaPath);
         const auto ponyDirectory = assetDirectory / L"pony-library";
@@ -1620,6 +1615,16 @@ public:
         wc.lpszClassName = kClassName;
         if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return 1;
 
+        WNDCLASSEXW settingsPageClass{};
+        settingsPageClass.cbSize = sizeof(settingsPageClass);
+        settingsPageClass.lpfnWndProc = SettingsPageProc;
+        settingsPageClass.hInstance = instance_;
+        settingsPageClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        settingsPageClass.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+        settingsPageClass.lpszClassName = kSettingsPageClassName;
+        if (!RegisterClassExW(&settingsPageClass) &&
+            GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return 1;
+
         const DWORD style = preview_ ? WS_OVERLAPPEDWINDOW : WS_POPUP;
         const int x = preview_ ? CW_USEDEFAULT : -32000;
         const int y = preview_ ? CW_USEDEFAULT : -32000;
@@ -1651,6 +1656,30 @@ public:
     }
 
 private:
+    static LRESULT CALLBACK SettingsPageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        const HWND parent = GetParent(hwnd);
+        switch (msg) {
+        case WM_COMMAND:
+        case WM_NOTIFY:
+        case WM_HSCROLL:
+        case WM_VSCROLL:
+        case WM_DRAWITEM:
+        case WM_MEASUREITEM:
+        case WM_DELETEITEM:
+        case WM_COMPAREITEM:
+        case WM_CTLCOLORMSGBOX:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLORDLG:
+        case WM_CTLCOLORSCROLLBAR:
+        case WM_CTLCOLORSTATIC:
+            return parent ? SendMessageW(parent, msg, wp, lp) : 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+    }
+
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         App* self = reinterpret_cast<App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (msg == WM_NCCREATE) {
@@ -2340,16 +2369,16 @@ private:
     }
 
     void ShowSettingsPage(int page) {
-        settingsCurrentPage_ = std::clamp(page, 0, 3);
-        // Enumerate tagged child controls directly so page switches cannot
-        // leave stale or overlapping controls visible.
-        for (HWND control = GetWindow(settingsHwnd_, GW_CHILD);
-             control; control = GetWindow(control, GW_HWNDNEXT)) {
-            const HANDLE tag = GetPropW(control, kSettingsPageProperty);
-            if (!tag) continue;
-            const int controlPage =
-                static_cast<int>(reinterpret_cast<INT_PTR>(tag)) - 1;
-            ShowWindow(control, controlPage == settingsCurrentPage_ ? SW_SHOW : SW_HIDE);
+        settingsCurrentPage_ = PonyNormalizeSettingsPage(page);
+        // Each tab is a real parent window. Hiding the inactive parent hides
+        // every descendant control atomically, so sibling pages cannot stack.
+        for (size_t pageIndex = 0; pageIndex < settingsPageWindows_.size(); ++pageIndex) {
+            const HWND pageWindow = settingsPageWindows_[pageIndex];
+            if (pageWindow && IsWindow(pageWindow)) {
+                ShowWindow(pageWindow,
+                    PonySettingsPageIsVisible(static_cast<int>(pageIndex), settingsCurrentPage_)
+                        ? SW_SHOW : SW_HIDE);
+            }
         }
         for (size_t group = 0; group < settingsPageButtons_.size(); ++group) {
             if (settingsPageButtons_[group]) {
@@ -2357,31 +2386,51 @@ private:
                     static_cast<int>(group) != settingsCurrentPage_);
             }
         }
-        InvalidateRect(settingsHwnd_, nullptr, TRUE);
-        UpdateWindow(settingsHwnd_);
+        RedrawWindow(settingsHwnd_, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     }
 
     HWND CreateSettingsControl(LPCWSTR className, LPCWSTR caption, DWORD style,
                                int id, int x, int y, int width, int height) {
+        HWND parent = settingsHwnd_;
+        int controlY = y;
+        if (settingsBuildPage_ >= 0 &&
+            settingsBuildPage_ < static_cast<int>(settingsPageWindows_.size())) {
+            parent = settingsPageWindows_[static_cast<size_t>(settingsBuildPage_)];
+            controlY -= kSettingsPageContentTop;
+            if (!parent || !IsWindow(parent)) return nullptr;
+        }
+
         HWND control = CreateWindowExW(0, className, caption,
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style, x, y, width, height,
-            settingsHwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style, x, controlY, width, height,
+            parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
             instance_, nullptr);
         if (control) {
             SendMessageW(control, WM_SETFONT,
                 reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-            if (settingsBuildPage_ >= 0 && settingsBuildPage_ < 4) {
-                SetPropW(control, kSettingsPageProperty,
-                    reinterpret_cast<HANDLE>(static_cast<INT_PTR>(settingsBuildPage_ + 1)));
-                if (settingsBuildPage_ != settingsCurrentPage_) ShowWindow(control, SW_HIDE);
-            }
         }
         return control;
     }
 
     void CreateSettingsControls() {
         fpsComboBoxes_.clear();
+        for (HWND pageWindow : settingsPageWindows_) {
+            if (pageWindow && IsWindow(pageWindow)) DestroyWindow(pageWindow);
+        }
+        settingsPageWindows_.fill(nullptr);
+        settingsPageButtons_.fill(nullptr);
+        settingsCurrentPage_ = 0;
         settingsBuildPage_ = -1;
+
+        // Content starts below the tab strip. Each page is a separate child
+        // window with its own child-control tree and clipping boundary.
+        for (HWND& pageWindow : settingsPageWindows_) {
+            pageWindow = CreateWindowExW(WS_EX_CONTROLPARENT,
+                kSettingsPageClassName, L"",
+                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                0, kSettingsPageContentTop, 744, 497,
+                settingsHwnd_, nullptr, instance_, nullptr);
+        }
         constexpr int left = 18;
 
         settingsPageButtons_[0] = CreateSettingsControl(L"BUTTON", L"Мониторы",
@@ -2860,7 +2909,9 @@ private:
             std::wstring label = filename;
             if (filename == L"winter_pixel_art_seamless_no_sky_stars.jpg" ||
                 filename == L"winter_pixel_art_seamless_no_sky_stars.png") {
-                label = L"Зимний пейзаж — основной";
+                label = L"Зимний пиксельный пейзаж";
+            } else if (filename == L"winter_forest_panorama.jfif") {
+                label = L"Зимний лес — панорама";
             } else if (filename == L"panorama.png") {
                 label = L"Старая мобильная панорама";
             }
@@ -3150,7 +3201,9 @@ private:
             backgroundCombo_ = nullptr;
             copyBackgroundProfileButton_ = nullptr;
             backgroundChoices_.clear();
-                settingsPageButtons_.fill(nullptr);
+            settingsPageWindows_.fill(nullptr);
+            settingsPageButtons_.fill(nullptr);
+            settingsBuildPage_ = -1;
             snowCheckbox_ = nullptr;
             ponyCountCombo_ = nullptr;
             ponyTimerCombo_ = nullptr;
@@ -3216,6 +3269,7 @@ private:
     HWND copyBackgroundProfileButton_ = nullptr;
     std::vector<std::filesystem::path> backgroundChoices_;
     std::array<HWND, 4> settingsPageButtons_{};
+    std::array<HWND, 4> settingsPageWindows_{};
     int settingsBuildPage_ = -1;
     int settingsCurrentPage_ = 0;
     HWND snowCheckbox_ = nullptr;
