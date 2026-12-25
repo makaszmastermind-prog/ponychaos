@@ -1,6 +1,7 @@
 #include "monitor_layout.h"
 #include "pony_selection.h"
 #include "scene_motion.h"
+#include "ground_line.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -105,6 +106,22 @@ int main() {
     }
     Require(PonyUniqueSpriteIndices(repeatedCandidates, 0).empty(),
             "empty pony library must return an empty selection");
+
+    // A clear transition in the lower image area should define the ground
+    // line, while a nearly uniform/gradient-only image keeps the safe fallback.
+    const std::vector<float> groundSamples{ 120.0f, 121.0f, 122.0f, 145.0f, 145.5f };
+    const std::vector<float> groundFractions{ 0.65f, 0.70f, 0.75f, 0.80f, 0.85f };
+    Require(std::fabs(PonyDetectGroundLineFraction(
+                groundSamples, groundFractions, 0.905f, 2.0f) - 0.80f) < 0.0001f,
+            "panorama ground detection must follow the strongest visible transition");
+    const std::vector<float> smoothSky{ 120.0f, 120.4f, 120.7f, 121.0f };
+    const std::vector<float> smoothRows{ 0.65f, 0.70f, 0.75f, 0.80f };
+    Require(std::fabs(PonyDetectGroundLineFraction(
+                smoothSky, smoothRows, 0.905f, 2.0f) - 0.905f) < 0.0001f,
+            "panorama without a clear horizon must keep the fallback baseline");
+    Require(std::fabs(PonyDetectGroundLineFraction(
+                groundSamples, std::vector<float>{ 0.5f }, 0.905f, 2.0f) - 0.905f) < 0.0001f,
+            "invalid ground samples must keep the fallback baseline");
 
     return 0;
 }

@@ -10,6 +10,7 @@
 #include "monitor_layout.h"
 #include "pony_selection.h"
 #include "scene_motion.h"
+#include "ground_line.h"
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <d2d1.h>
@@ -691,7 +692,7 @@ public:
 
     std::wstring GetDebugReport() const {
         std::wostringstream out;
-        out << L"--- Pony Chaos Desktop 0.1.16 Debug ---\n";
+        out << L"--- Pony Chaos Desktop 0.1.17 Debug ---\n";
         if (!target_) {
             out << L"Renderer: not initialized\n";
             return out.str();
@@ -715,6 +716,8 @@ public:
         out << L"Baseline offset: " << debugLineOffsetTexturePixels_ << L" source texture px\n";
         out << L"Baseline percent: " << (size.height > 0.0f
             ? DebugBaselineY(size) * 100.0f / size.height : 0.0f) << L"% of client height\n";
+        out << L"Detected panorama ground line: "
+            << panoramaGroundLineFraction_ * 100.0f << L"% of source height\n";
         out << L"Pony scale: " << (debugPonyScale_ * 100.0f) << L"%\n";
         out << L"Pony size policy: visible alpha bounds normalized to equal height; hoof baseline shared\n";
         out << L"Background scale: " << (debugBackgroundScale_ * 100.0f) << L"%\n";
@@ -831,6 +834,7 @@ private:
         panoramaSource_.Reset();
         panoramaWidth_ = 0;
         panoramaHeight_ = 0;
+        panoramaGroundLineFraction_ = 0.905f;
         if (!wic_ || path.empty() || !std::filesystem::exists(path)) {
             LogDesktopDiagnostic(L"Panorama missing or WIC unavailable.");
             return;
@@ -862,6 +866,56 @@ private:
 
         hr = converter->GetSize(&panoramaWidth_, &panoramaHeight_);
         if (FAILED(hr)) return;
+
+        // Locate the actual sky-to-ground transition in the lower section of
+        // the selected image. This keeps the ponies standing on the scene's
+        // visible snow/ground edge instead of assuming every panorama uses
+        // the same 90.5% line.
+        if (panoramaWidth_ > 0 && panoramaHeight_ > 0) {
+            const UINT stride = panoramaWidth_ * 4U;
+            const UINT firstRow = std::min<UINT>(
+                panoramaHeight_ - 1U, panoramaHeight_ * 65U / 100U);
+            const UINT lastRow = std::min<UINT>(
+                panoramaHeight_ - 1U, panoramaHeight_ * 90U / 100U);
+            const UINT sampleStep = std::max<UINT>(1U, panoramaHeight_ / 256U);
+            std::vector<BYTE> sampledRow(static_cast<size_t>(stride));
+            std::vector<float> rowLuminance;
+            std::vector<float> rowFractions;
+            for (UINT y = firstRow; y <= lastRow; y += sampleStep) {
+                WICRect rowRect{0, static_cast<INT>(y),
+                    static_cast<INT>(panoramaWidth_), 1};
+                if (FAILED(converter->CopyPixels(&rowRect, stride, stride,
+                        sampledRow.data()))) continue;
+
+                double luminanceSum = 0.0;
+                unsigned long long opaquePixels = 0;
+                for (UINT x = 0; x < panoramaWidth_; ++x) {
+                    const size_t p = static_cast<size_t>(x) * 4U;
+                    const BYTE alpha = sampledRow[p + 3U];
+                    if (alpha < 16U) continue;
+                    const float b = std::min(255.0f,
+                        static_cast<float>(sampledRow[p + 0U]) * 255.0f / alpha);
+                    const float g = std::min(255.0f,
+                        static_cast<float>(sampledRow[p + 1U]) * 255.0f / alpha);
+                    const float r = std::min(255.0f,
+                        static_cast<float>(sampledRow[p + 2U]) * 255.0f / alpha);
+                    luminanceSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    ++opaquePixels;
+                }
+                if (opaquePixels < std::max<unsigned long long>(1ULL,
+                        static_cast<unsigned long long>(panoramaWidth_) / 5ULL)) {
+                    continue;
+                }
+                rowLuminance.push_back(static_cast<float>(
+                    luminanceSum / static_cast<double>(opaquePixels)));
+                rowFractions.push_back(static_cast<float>(y) /
+                    static_cast<float>(panoramaHeight_));
+            }
+            panoramaGroundLineFraction_ = PonyDetectGroundLineFraction(
+                rowLuminance, rowFractions, 0.905f, 2.0f);
+            LogDesktopDiagnostic(L"Detected panorama ground line: " +
+                std::to_wstring(panoramaGroundLineFraction_ * 100.0f) + L"%.");
+        }
 
         // Sample a shallow band across the full-resolution image. Averaging
         // several rows is more stable for custom artwork than sampling one
@@ -1126,7 +1180,7 @@ private:
         const float artHeight = PanoramaHeight(s);
         if (artHeight <= 0.0f) return s.height * 0.92f;
         // The baseline starts near the upper edge of the snow-covered ground.
-        return s.height - artHeight * (1.0f - 0.905f);
+        return s.height - artHeight * (1.0f - panoramaGroundLineFraction_);
     }
 
     float DebugBaselineY(D2D1_SIZE_F s) const {
@@ -1397,6 +1451,7 @@ private:
     UINT ponySwitchSeconds_ = 45;
     D2D1_COLOR_F fpsColor_ = C(255, 224, 72);
     D2D1_COLOR_F panoramaTopColor_ = C(10, 23, 101);
+    float panoramaGroundLineFraction_ = 0.905f;
 };
 
 class App {
