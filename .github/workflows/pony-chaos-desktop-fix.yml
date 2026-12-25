@@ -64,16 +64,6 @@ jobs:
             throw "The existing mobile panorama is missing: $mobileBackground"
           }
           Copy-Item $mobileBackground "$package/Backgrounds/panorama.png" -Force
-          $distributionBackgrounds = "desktop/windows/distribution/Backgrounds"
-          $winterBackground = Join-Path $distributionBackgrounds "winter_pixel_art_seamless_no_sky_stars.png"
-          $forestBackground = Join-Path $distributionBackgrounds "winter_forest_panorama.jfif"
-          foreach ($asset in @($winterBackground, $forestBackground)) {
-            if (-not (Test-Path $asset)) {
-              throw "A supplied built-in background is missing: $asset"
-            }
-          }
-          Copy-Item $winterBackground "$package/Backgrounds/winter_pixel_art_seamless_no_sky_stars.png" -Force
-          Copy-Item $forestBackground "$package/Backgrounds/winter_forest_panorama.jfif" -Force
           New-Item -ItemType Directory -Force -Path "$package/Ponies" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
           Copy-Item "$ponyLibrary/*" "$package/assets/pony-library" -Recurse -Force
@@ -92,20 +82,16 @@ jobs:
           root = Path("Pony-Chaos-Desktop-v0.1.21-Windows-x64")
           assert not (root / "assets" / "backgrounds").exists()
           backgrounds = root / "Backgrounds"
-          expected = {
-              "winter_pixel_art_seamless_no_sky_stars.png": ("PNG", (2048, 682)),
-              "panorama.png": ("PNG", (1920, 512)),
-              "winter_forest_panorama.jfif": ("JPEG", (2048, 682)),
-          }
-          assert all((backgrounds / name).is_file() for name in expected), "all three built-in backgrounds must be present"
-          for name, (format_name, size) in expected.items():
-              with Image.open(backgrounds / name) as image:
-                  assert image.format == format_name and image.size == size, (name, image.format, image.size)
-                  image.verify()
+          mobile = backgrounds / "panorama.png"
+          assert mobile.is_file(), "the mobile panorama must be present"
+          with Image.open(mobile) as image:
+              assert image.format == "PNG" and image.size == (1920, 512)
+              image.verify()
           source = Path("desktop/windows/src/main.cpp").read_text(encoding="utf-8")
           format_source = Path("desktop/windows/include/background_files.h").read_text(encoding="utf-8")
           assert ".jfif" in format_source.lower(), "JFIF support must remain enabled"
           assert "settingsPageControls_" in source, "settings pages must use an explicit control registry"
+          assert "PonyIsSeamlessPanoramaFile" in source, "seamless background helper must be used"
           footer_start = source.index("void DrawFooter(")
           footer_end = source.index("\n    }", footer_start)
           footer = source[footer_start:footer_end]
@@ -119,7 +105,7 @@ jobs:
                       image.seek(frame)
                       image.convert("RGBA").load()
 
-          print("Windows package includes all three backgrounds and all 165 decodable pony GIFs.")
+          print("Windows build package includes the mobile panorama and all 165 decodable pony GIFs; supplied winter art is added to the final portable ZIP.")
           '@ | python -
 
           Compress-Archive -Path "$package/*" -DestinationPath "$package.zip" -Force
