@@ -53,6 +53,8 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 constexpr wchar_t kClassName[] = L"PonyChaosDesktopWindow";
+constexpr wchar_t kSettingsPageClassName[] = L"PonyChaosDesktopSettingsPage";
+constexpr int kSettingsPageContentTop = 54;
 constexpr wchar_t kAppName[] = L"Pony Chaos Desktop";
 constexpr wchar_t kRunValue[] = L"PonyChaosDesktop";
 constexpr UINT_PTR kTimer = 1;
@@ -1613,6 +1615,16 @@ public:
         wc.lpszClassName = kClassName;
         if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return 1;
 
+        WNDCLASSEXW settingsPageClass{};
+        settingsPageClass.cbSize = sizeof(settingsPageClass);
+        settingsPageClass.lpfnWndProc = SettingsPageProc;
+        settingsPageClass.hInstance = instance_;
+        settingsPageClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        settingsPageClass.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+        settingsPageClass.lpszClassName = kSettingsPageClassName;
+        if (!RegisterClassExW(&settingsPageClass) &&
+            GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return 1;
+
         const DWORD style = preview_ ? WS_OVERLAPPEDWINDOW : WS_POPUP;
         const int x = preview_ ? CW_USEDEFAULT : -32000;
         const int y = preview_ ? CW_USEDEFAULT : -32000;
@@ -1644,6 +1656,30 @@ public:
     }
 
 private:
+    static LRESULT CALLBACK SettingsPageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        const HWND parent = GetParent(hwnd);
+        switch (msg) {
+        case WM_COMMAND:
+        case WM_NOTIFY:
+        case WM_HSCROLL:
+        case WM_VSCROLL:
+        case WM_DRAWITEM:
+        case WM_MEASUREITEM:
+        case WM_DELETEITEM:
+        case WM_COMPAREITEM:
+        case WM_CTLCOLORMSGBOX:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLORDLG:
+        case WM_CTLCOLORSCROLLBAR:
+        case WM_CTLCOLORSTATIC:
+            return parent ? SendMessageW(parent, msg, wp, lp) : 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+    }
+
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         App* self = reinterpret_cast<App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (msg == WM_NCCREATE) {
@@ -2334,20 +2370,15 @@ private:
 
     void ShowSettingsPage(int page) {
         settingsCurrentPage_ = PonyNormalizeSettingsPage(page);
-        // Do not enumerate Win32 Z-order while ShowWindow mutates child
-        // visibility. Each page owns an explicit, stable list of HWNDs.
-        // First hide every inactive page, then reveal only the selected page.
-        // This avoids even a transient overlap during tab transitions.
-        for (size_t pageIndex = 0; pageIndex < settingsPageControls_.size(); ++pageIndex) {
-            if (PonySettingsPageIsVisible(static_cast<int>(pageIndex), settingsCurrentPage_)) {
-                continue;
+        // Each tab is a real parent window. Hiding the inactive parent hides
+        // every descendant control atomically, so sibling pages cannot stack.
+        for (size_t pageIndex = 0; pageIndex < settingsPageWindows_.size(); ++pageIndex) {
+            const HWND pageWindow = settingsPageWindows_[pageIndex];
+            if (pageWindow && IsWindow(pageWindow)) {
+                ShowWindow(pageWindow,
+                    PonySettingsPageIsVisible(static_cast<int>(pageIndex), settingsCurrentPage_)
+                        ? SW_SHOW : SW_HIDE);
             }
-            for (const HWND control : settingsPageControls_[pageIndex]) {
-                if (control && IsWindow(control)) ShowWindow(control, SW_HIDE);
-            }
-        }
-        for (const HWND control : settingsPageControls_[static_cast<size_t>(settingsCurrentPage_)]) {
-            if (control && IsWindow(control)) ShowWindow(control, SW_SHOW);
         }
         for (size_t group = 0; group < settingsPageButtons_.size(); ++group) {
             if (settingsPageButtons_[group]) {
@@ -2361,29 +2392,45 @@ private:
 
     HWND CreateSettingsControl(LPCWSTR className, LPCWSTR caption, DWORD style,
                                int id, int x, int y, int width, int height) {
+        HWND parent = settingsHwnd_;
+        int controlY = y;
+        if (settingsBuildPage_ >= 0 &&
+            settingsBuildPage_ < static_cast<int>(settingsPageWindows_.size())) {
+            parent = settingsPageWindows_[static_cast<size_t>(settingsBuildPage_)];
+            controlY -= kSettingsPageContentTop;
+            if (!parent || !IsWindow(parent)) return nullptr;
+        }
+
         HWND control = CreateWindowExW(0, className, caption,
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style, x, y, width, height,
-            settingsHwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style, x, controlY, width, height,
+            parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
             instance_, nullptr);
         if (control) {
             SendMessageW(control, WM_SETFONT,
                 reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-            if (settingsBuildPage_ >= 0 && settingsBuildPage_ < 4) {
-                settingsPageControls_[static_cast<size_t>(settingsBuildPage_)].push_back(control);
-                if (!PonySettingsPageIsVisible(settingsBuildPage_, settingsCurrentPage_)) {
-                    ShowWindow(control, SW_HIDE);
-                }
-            }
         }
         return control;
     }
 
     void CreateSettingsControls() {
         fpsComboBoxes_.clear();
-        for (auto& pageControls : settingsPageControls_) pageControls.clear();
+        for (HWND pageWindow : settingsPageWindows_) {
+            if (pageWindow && IsWindow(pageWindow)) DestroyWindow(pageWindow);
+        }
+        settingsPageWindows_.fill(nullptr);
         settingsPageButtons_.fill(nullptr);
         settingsCurrentPage_ = 0;
         settingsBuildPage_ = -1;
+
+        // Content starts below the tab strip. Each page is a separate child
+        // window with its own child-control tree and clipping boundary.
+        for (HWND& pageWindow : settingsPageWindows_) {
+            pageWindow = CreateWindowExW(WS_EX_CONTROLPARENT,
+                kSettingsPageClassName, L"",
+                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                0, kSettingsPageContentTop, 744, 497,
+                settingsHwnd_, nullptr, instance_, nullptr);
+        }
         constexpr int left = 18;
 
         settingsPageButtons_[0] = CreateSettingsControl(L"BUTTON", L"Мониторы",
@@ -3154,7 +3201,7 @@ private:
             backgroundCombo_ = nullptr;
             copyBackgroundProfileButton_ = nullptr;
             backgroundChoices_.clear();
-            for (auto& pageControls : settingsPageControls_) pageControls.clear();
+            settingsPageWindows_.fill(nullptr);
             settingsPageButtons_.fill(nullptr);
             settingsBuildPage_ = -1;
             snowCheckbox_ = nullptr;
@@ -3222,7 +3269,7 @@ private:
     HWND copyBackgroundProfileButton_ = nullptr;
     std::vector<std::filesystem::path> backgroundChoices_;
     std::array<HWND, 4> settingsPageButtons_{};
-    std::array<std::vector<HWND>, 4> settingsPageControls_{};
+    std::array<HWND, 4> settingsPageWindows_{};
     int settingsBuildPage_ = -1;
     int settingsCurrentPage_ = 0;
     HWND snowCheckbox_ = nullptr;

@@ -48,7 +48,7 @@ int main() {
             if (PonySettingsPageIsVisible(controlPage, activePage)) ++visiblePages;
         }
         Require(visiblePages == 1,
-                "exactly one settings page must be visible after each tab switch");
+                "the page selector must expose exactly one parent container after each tab switch");
     }
     Require(PonyNormalizeSettingsPage(-1) == 0 &&
             PonyNormalizeSettingsPage(PonySettingsPageCount) == PonySettingsPageCount - 1,
