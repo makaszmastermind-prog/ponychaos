@@ -48,7 +48,7 @@ jobs:
       - name: Audit the Android and Windows pony libraries
         run: python tools/audit_pony_library.py
 
-      - name: Package portable app with original full-resolution panorama and all 165 ponies
+      - name: Package portable app with verified fallback and all 165 ponies
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -57,10 +57,15 @@ jobs:
             throw "PonyChaosDesktop.exe was not produced by the CMake build."
           }
 
-          $sourcePanorama = "desktop/windows/assets/winter_pixel_art_seamless_no_sky_stars.webp"
+          # The formerly supplied winter_pixel_art_seamless_no_sky_stars.webp
+          # was not a valid WebP file. Use the checked-in, validated PNG fallback
+          # for a clean install so the desktop is never blank.
+          # A previously selected user background is stored under Documents\\Pony Chaos
+          # and takes priority over this fallback through settings.ini.
+          $fallbackPanorama = "app/src/main/assets/backgrounds/tabun_header_bg_1920x512.png"
           $ponyLibrary = "desktop/windows/assets/pony-library"
-          if (-not (Test-Path $sourcePanorama)) {
-            throw "Original panorama is missing: $sourcePanorama"
+          if (-not (Test-Path $fallbackPanorama)) {
+            throw "Valid fallback panorama is missing: $fallbackPanorama"
           }
           if (-not (Test-Path $ponyLibrary)) {
             throw "Canonical pony library is missing: $ponyLibrary"
@@ -69,23 +74,16 @@ jobs:
           $package = "Pony-Chaos-Desktop-v0.1.16-Windows-x64"
           New-Item -ItemType Directory -Force -Path "$package/assets/pony-library" | Out-Null
           Copy-Item $exe.FullName "$package/PonyChaosDesktop.exe"
+          Copy-Item $fallbackPanorama "$package/assets/panorama.png"
 
-          # Decode the supplied WebP and write a lossless PNG without resizing,
-          # cropping, recolouring, or applying filters.
           @'
           from pathlib import Path
           from PIL import Image
-          source = Path("desktop/windows/assets/winter_pixel_art_seamless_no_sky_stars.webp")
-          destination = Path("Pony-Chaos-Desktop-v0.1.16-Windows-x64/assets/panorama.png")
-          with Image.open(source) as image:
-              image.load()
-              original_size = image.size
-              image.convert("RGBA").save(destination, format="PNG", optimize=False)
-          with Image.open(destination) as check:
-              assert check.format == "PNG"
-              assert check.size == original_size, (check.size, original_size)
-              check.verify()
-          print(f"Packaged the original panorama at {original_size[0]}x{original_size[1]} without resizing")
+          image_path = Path("Pony-Chaos-Desktop-v0.1.16-Windows-x64/assets/panorama.png")
+          with Image.open(image_path) as image:
+              assert image.format == "PNG" and image.size == (1920, 512), (image.format, image.size)
+              image.verify()
+          print("Packaged a valid 1920x512 fallback panorama; saved user-selected backgrounds override it.")
           '@ | python -
 
           Copy-Item "$ponyLibrary\*" "$package/assets/pony-library" -Recurse -Force
