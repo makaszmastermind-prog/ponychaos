@@ -167,8 +167,16 @@ std::filesystem::path BackgroundAssetDirectoryPath() {
 }
 
 std::filesystem::path PanoramaAssetPath() {
-    // No bundled desktop backgrounds. Until the user adds/selects a file,
-    // start with an empty panorama and let the scene's neutral base fill show.
+    // The Windows package carries only the two user-supplied images in the
+    // adjacent Backgrounds folder. Prefer the winter artwork; keep the
+    // original mobile panorama as the second built-in choice.
+    const auto backgrounds = ApplicationRootDirectoryPath() / L"Backgrounds";
+    const auto winter = backgrounds / L"winter_pixel_art_seamless_no_sky_stars.png";
+    const auto panorama = backgrounds / L"panorama.png";
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(winter, ec)) return winter;
+    ec.clear();
+    if (std::filesystem::is_regular_file(panorama, ec)) return panorama;
     return {};
 }
 
@@ -2745,6 +2753,11 @@ private:
             const auto& path = backgroundChoices_[i];
             const std::wstring filename = path.filename().wstring();
             std::wstring label = filename;
+            if (filename == L"winter_pixel_art_seamless_no_sky_stars.png") {
+                label = L"Зимний пейзаж — основной";
+            } else if (filename == L"panorama.png") {
+                label = L"Старая мобильная панорама";
+            }
             const LRESULT index = SendMessageW(backgroundCombo_, CB_ADDSTRING, 0,
                 reinterpret_cast<LPARAM>(label.c_str()));
             if (index != CB_ERR && index != CB_ERRSPACE) {
