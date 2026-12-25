@@ -147,8 +147,8 @@ std::filesystem::path AssetDirectoryPath() {
 }
 
 std::filesystem::path PanoramaAssetPath() {
-    // CI converts the original full-resolution WebP into lossless PNG for WIC
-    // compatibility. The image is never resized or visually reworked.
+    // The portable package supplies a validated PNG fallback. A path selected
+    // by the user in Documents\\Pony Chaos\\settings.ini takes precedence.
     return AssetDirectoryPath() / L"panorama.png";
 }
 
