@@ -12,6 +12,7 @@
 #include "scene_motion.h"
 #include "ground_line.h"
 #include "scene_timing.h"
+#include "background_files.h"
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <d2d1.h>
@@ -168,15 +169,26 @@ std::filesystem::path BackgroundAssetDirectoryPath() {
     return AssetDirectoryPath() / L"backgrounds";
 }
 
-std::filesystem::path PanoramaAssetPath() {
-    // The user-supplied winter image is the default. The former mobile
-    // panorama remains available as a separate selectable background.
+std::filesystem::path PreferredWinterPanoramaAssetPath() {
     const auto backgrounds = ApplicationRootDirectoryPath() / L"Backgrounds";
-    const auto winter = backgrounds / L"winter_pixel_art_seamless_no_sky_stars.jpg";
-    const auto panorama = backgrounds / L"panorama.png";
+    const std::array<std::filesystem::path, 2> candidates{
+        backgrounds / L"winter_pixel_art_seamless_no_sky_stars.jpg",
+        backgrounds / L"winter_pixel_art_seamless_no_sky_stars.png"
+    };
+    for (const auto& candidate : candidates) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
+    }
+    return {};
+}
+
+std::filesystem::path PanoramaAssetPath() {
+    // Prefer the original winter panorama, preserving either shipped encoding.
+    const auto winter = PreferredWinterPanoramaAssetPath();
+    if (!winter.empty()) return winter;
+    const auto panorama = ApplicationRootDirectoryPath() / L"Backgrounds" /
+        L"panorama.png";
     std::error_code ec;
-    if (std::filesystem::is_regular_file(winter, ec)) return winter;
-    ec.clear();
     if (std::filesystem::is_regular_file(panorama, ec)) return panorama;
     return {};
 }
@@ -277,10 +289,8 @@ std::filesystem::path SelectedPanoramaAssetPath() {
         std::error_code ec;
         const bool selectedExists = value[0] != L'\0' &&
             std::filesystem::is_regular_file(selected, ec);
-        const auto winter = ApplicationRootDirectoryPath() / L"Backgrounds" /
-            L"winter_pixel_art_seamless_no_sky_stars.jpg";
-        ec.clear();
-        const bool winterExists = std::filesystem::is_regular_file(winter, ec);
+        const auto winter = PreferredWinterPanoramaAssetPath();
+        const bool winterExists = !winter.empty();
         if (marker[0] != L'1') {
             const bool shouldUseWinter = !selectedExists ||
                 selected.filename() == L"panorama.png";
@@ -329,12 +339,7 @@ std::wstring SceneFloatSectionForKey(const wchar_t* key) {
 }
 
 bool IsSupportedBackgroundFile(const std::filesystem::path& path) {
-    std::wstring extension = path.extension().wstring();
-    std::transform(extension.begin(), extension.end(), extension.begin(),
-        [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
-    return extension == L".png" || extension == L".jpg" ||
-        extension == L".jpeg" || extension == L".bmp" ||
-        extension == L".webp" || extension == L".gif";
+    return PonyIsSupportedBackgroundFile(path);
 }
 
 UINT ReadDisplayFpsSetting(const std::wstring& deviceName) {
@@ -749,6 +754,7 @@ public:
             [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
         panoramaScrollEnabled_ =
             backgroundFilename == L"winter_pixel_art_seamless_no_sky_stars.jpg" ||
+            backgroundFilename == L"winter_pixel_art_seamless_no_sky_stars.png" ||
             backgroundFilename == L"panorama.png";
         LogDesktopDiagnostic(L"Panorama path: " + panoramaPath.wstring());
         LoadPanorama(panoramaPath);
@@ -2695,8 +2701,8 @@ private:
         }
         std::vector<wchar_t> filename(32768, L'\0');
         const wchar_t filter[] =
-            L"Изображения (*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif)\0"
-            L"*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif\0"
+            L"Изображения (*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.webp;*.gif)\0"
+            L"*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.webp;*.gif\0"
             L"Все файлы (*.*)\0*.*\0\0";
         OPENFILENAMEW dialog{};
         dialog.lStructSize = sizeof(dialog);
@@ -2852,7 +2858,8 @@ private:
             const auto& path = backgroundChoices_[i];
             const std::wstring filename = path.filename().wstring();
             std::wstring label = filename;
-            if (filename == L"winter_pixel_art_seamless_no_sky_stars.jpg") {
+            if (filename == L"winter_pixel_art_seamless_no_sky_stars.jpg" ||
+                filename == L"winter_pixel_art_seamless_no_sky_stars.png") {
                 label = L"Зимний пейзаж — основной";
             } else if (filename == L"panorama.png") {
                 label = L"Старая мобильная панорама";
@@ -2901,7 +2908,7 @@ private:
         const auto background = SelectedPanoramaAssetPath();
         const std::wstring section = BackgroundProfileSection(background);
         std::wostringstream out;
-        out << L"; Pony Chaos Desktop 0.1.19 background calibration\n";
+        out << L"; Pony Chaos Desktop 0.1.20 background calibration\n";
         out << L"; Background file: " << background.filename().wstring() << L"\n";
         out << L"[" << section << L"]\n";
         out << std::fixed << std::setprecision(3);
