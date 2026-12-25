@@ -3,7 +3,7 @@ name: Pony Chaos Desktop Windows Build
 on:
   push:
     branches:
-      - "desktop/windows-live-wallpaper-0.1.22-settings-pages"
+      - "desktop/windows-live-wallpaper-0.1.21-settings-pages"
     paths:
       - "desktop/windows/**"
       - ".github/workflows/pony-chaos-desktop-fix.yml"
@@ -91,7 +91,7 @@ jobs:
           format_source = Path("desktop/windows/include/background_files.h").read_text(encoding="utf-8")
           assert ".jfif" in format_source.lower(), "JFIF support must remain enabled"
           assert "settingsPageWindows_" in source, "each settings page must own a separate parent window"
-assert "SettingsPageProc" in source and "WS_EX_CONTROLPARENT" in source, "page containers must forward child notifications and support control traversal"
+          assert "SettingsPageProc" in source and "WS_EX_CONTROLPARENT" in source, "page containers must forward child notifications and support control traversal"
           assert "PonyIsSeamlessPanoramaFile" in source, "seamless background helper must be used"
           footer_start = source.index("void DrawFooter(")
           footer_end = source.index("\n    }", footer_start)
